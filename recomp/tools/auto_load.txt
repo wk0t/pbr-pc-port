@@ -1,0 +1,15 @@
+# Scénario réactif (--auto) : relance avec une sauvegarde existante (NAND hôte) -> l'écran de choix du mode doit proposer le fichier enregistré.
+# 1. Titre et dialogues : clics A, pointeur hors des boutons
+WAIT
+MIN 1500
+CLICK 120 8
+WPTR 0.0 -0.414
+# 2. Clic sur « Mode Colosseum »
+WAIT
+MIN 10
++20 PTR -0.47 -0.33
++60 A 30
+# 3. Observation
+WAIT
+MIN 2400
+WPTR 0.0 -0.414

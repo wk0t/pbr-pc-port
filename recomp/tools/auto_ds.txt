@@ -1,0 +1,22 @@
+# Scénario réactif (--auto) : titre -> choix du mode -> clic sur « Mode Combat DS » -> observation (la connexion DS n'existe pas sur PC : le jeu doit rester stable).
+# Exécution : python recomp/tools/scn.py recomp/tools/auto_ds.txt IMAGES PAS PREMIERE
+# 1. Titre et dialogues : clics A, pointeur en bas (hors boutons) jusqu'à l'écran « Choisir un mode de jeu »
+WAIT
+IMG recomp/tools/refs/mode_jeu.bmp 22
+CLICK 120 8
+WPTR 0.0 -0.414
+TMO 6000
+# 2. Clic sur « Mode Combat DS »
+WAIT
+MIN 40
++20 PTR 0.47 -0.33
++60 A 30
+# 3. Clic sur « Commencer l'inscription » (démarre la recherche de consoles DS : sans matériel DS sur PC, le jeu doit rester stable)
+WAIT
+MIN 200
++10 PTR -0.16 0.61
++50 A 30
+# 4. Observation : pointeur au même endroit, sans clic
+WAIT
+TMO 2400
+WPTR -0.16 0.61

@@ -1,0 +1,473 @@
+"""Logique du lanceur (sans interface) : image du disque -> extraction -> génération du C -> compilation -> lancement.
+
+Rien de ce qui provient du disque de l'utilisateur n'est distribué : l'extraction, le code C généré et les exécutables sont produits sur la
+machine de l'utilisateur, à partir de SON image, dans le dossier du projet (game/, build/ : ignorés par Git).
+"""
+import contextlib
+import glob
+import hashlib
+import importlib
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.environ.get("PBR_ROOT") or (os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(HERE))
+GAME_DIR = os.environ.get("PBR_GAME_DIR") or os.path.join(ROOT, "game")   # disque extrait (sys/ + files/)
+BUILD_DIR = os.path.join(ROOT, "build", "recomp")
+CONFIG = os.path.join(HERE, "config.json")                              # réglages du lanceur (chemins d'outils, image)
+SETTINGS = os.path.join(ROOT, "pbr-settings.cfg")                       # réglages du jeu, partagés avec le menu en jeu
+
+GAME_ID = "RPBP01"
+DOL_SHA1 = "ffcd539d239722b8bb27e45c9ad4aacc818c8933"                   # main.dol de RPBP01 (recomp/dol.py)
+SYMBOLS_URL = "https://raw.githubusercontent.com/pbr-ret/pbr-decomp/2f00145d6b48689c2d182c409828b13cdf1e55f8/config/RPBP01/symbols.txt"
+SYMBOLS_SHA256 = "6103c6c326572b5163d422d931f994ce1e936b79e7fbad7e75e873f7cae184b4"
+SYMBOLS_PATHS = [os.path.join(ROOT, "build", "symbols.txt"), os.path.join(ROOT, "research", "pbr-decomp", "config", "RPBP01", "symbols.txt")]
+
+DEFAULT_CONFIG = {"image": "", "dolphin_tool": "", "gcc": "", "window": [1024, 768], "gx_thread": True, "pgo": False}
+PGO_MARK = os.path.join(BUILD_DIR, "pgo-ok.txt")   # présent : l'exécutable en place a été optimisé par profil
+DEFAULT_SETTINGS = {"scale": 1, "aniso": 0, "fullscreen": 0, "limit60": 1, "volume": 100, "mute": 0, "fps": 0, "reverb": 1, "widescreen": 0, "upscale": 0, "sharp": 2,
+                    "language": 3, "soundmode": 1, "clock": 0,
+                    "vsync": 0, "aspect": 0, "oscursor": 0, "priority": 0, "bgpause": 0}   # console Wii : langue (SCGetLanguage), son (SCGetSoundMode), date AAAAMMJJHHMM (0 = horloge du PC)
+
+
+class PrepareError(Exception):
+    pass
+
+
+# ------------------------------------------------------------------------------------------------ configuration
+
+def load_config():
+    cfg = dict(DEFAULT_CONFIG)
+    try:
+        with open(CONFIG, encoding="utf8") as f:
+            cfg.update(json.load(f))
+    except (OSError, ValueError):
+        pass
+    return cfg
+
+
+def save_config(cfg):
+    with open(CONFIG, "w", encoding="utf8") as f:
+        json.dump(cfg, f, indent=2, ensure_ascii=False)
+
+
+def load_settings():
+    """Réglages du jeu (pbr-settings.cfg, lignes clé=valeur) : le menu en jeu lit et écrit le même fichier."""
+    st = dict(DEFAULT_SETTINGS)
+    try:
+        with open(SETTINGS, encoding="utf8") as f:
+            for line in f:
+                k, _, v = line.strip().partition("=")
+                if k in st:
+                    try:
+                        st[k] = int(v)
+                    except ValueError:
+                        pass
+    except OSError:
+        pass
+    return st
+
+
+def save_settings(st):
+    with open(SETTINGS, "w", encoding="utf8") as f:
+        for k in DEFAULT_SETTINGS:
+            f.write(f"{k}={int(st.get(k, DEFAULT_SETTINGS[k]))}\n")
+
+
+# ------------------------------------------------------------------------------------------------ outils
+
+def cpu_has_avx2():
+    try:
+        import ctypes
+        return bool(ctypes.windll.kernel32.IsProcessorFeaturePresent(40))   # PF_AVX2_INSTRUCTIONS_AVAILABLE
+    except Exception:
+        return False
+
+
+def find_dolphin_tool(cfg=None):
+    cands = [(cfg or {}).get("dolphin_tool", ""), shutil.which("DolphinTool") or ""]
+    for base in (os.environ.get("ProgramFiles", ""), os.environ.get("ProgramFiles(x86)", ""), os.environ.get("LOCALAPPDATA", "")):
+        if base:
+            cands += glob.glob(os.path.join(base, "Dolphin*", "DolphinTool.exe")) + glob.glob(os.path.join(base, "Programs", "Dolphin*", "DolphinTool.exe"))
+    for c in cands:
+        if c and os.path.isfile(c):
+            return c
+    return ""
+
+
+def find_gcc(cfg=None):
+    cands = [(cfg or {}).get("gcc", ""), os.environ.get("PBR_GCC", ""), shutil.which("gcc") or ""]
+    cands += [r"C:\mingw64\bin\gcc.exe", r"C:\msys64\ucrt64\bin\gcc.exe", r"C:\msys64\mingw64\bin\gcc.exe", r"C:\w64devkit\bin\gcc.exe"]
+    la = os.environ.get("LOCALAPPDATA", "")
+    if la:
+        cands += glob.glob(os.path.join(la, "Microsoft", "WinGet", "Packages", "BrechtSanders.WinLibs*", "mingw64", "bin", "gcc.exe"))
+    for c in cands:
+        if c and os.path.isfile(c):
+            return c
+    return ""
+
+
+def find_symbols():
+    for p in SYMBOLS_PATHS:
+        if os.path.isfile(p):
+            return p
+    return ""
+
+
+def find_exe():
+    names = ["pbr_recomp_v3.exe", "pbr_recomp.exe"] if cpu_has_avx2() else ["pbr_recomp.exe"]
+    for n in names:
+        for d in (BUILD_DIR, HERE, ROOT):
+            p = os.path.join(d, n)
+            if os.path.isfile(p):
+                return p
+    return ""
+
+
+def sha1_file(path):
+    h = hashlib.sha1()
+    with open(path, "rb") as f:
+        for blk in iter(lambda: f.read(1 << 20), b""):
+            h.update(blk)
+    return h.hexdigest()
+
+
+def check_game_dir(d):
+    """(ok, message) pour un dossier de disque extrait (sys/main.dol + files/)."""
+    dol = os.path.join(d, "sys", "main.dol")
+    if not os.path.isfile(dol):
+        return False, "sys/main.dol introuvable"
+    if not os.path.isfile(os.path.join(d, "files", "gsfsys.toc")):
+        return False, "files/gsfsys.toc introuvable : extraction incomplète"
+    try:
+        with open(os.path.join(d, "sys", "boot.bin"), "rb") as f:
+            gid = f.read(6).decode("ascii", "replace")
+    except OSError:
+        gid = "?"
+    if gid != GAME_ID:
+        return False, f"disque {gid} : seule la version européenne {GAME_ID} est prise en charge pour l'instant"
+    if sha1_file(dol) != DOL_SHA1:
+        return False, "main.dol différent de la révision attendue (les adresses des symboles ne correspondraient pas)"
+    return True, "Disque détecté (" + GAME_ID + ")"
+
+
+# ------------------------------------------------------------------------------------------------ étapes
+
+def _locate_game_dir(root):
+    """Dossier contenant sys/ et files/ à l'intérieur d'une extraction (DolphinTool crée DATA/)."""
+    for dirpath, dirs, _ in os.walk(root):
+        if "sys" in dirs and "files" in dirs and os.path.isfile(os.path.join(dirpath, "sys", "main.dol")):
+            return dirpath
+        if dirpath.count(os.sep) - root.count(os.sep) > 3:
+            dirs[:] = []
+    return ""
+
+
+def game_dir(cfg=None):
+    """Disque extrait utilisé par le jeu : game/ (ou PBR_GAME_DIR) s'il est valide, sinon le dossier déjà extrait choisi comme image,
+    utilisé sur place (aucune copie de plusieurs Go)."""
+    if os.path.isdir(GAME_DIR) and check_game_dir(GAME_DIR)[0]:
+        return GAME_DIR
+    image = (cfg or {}).get("image", "")
+    if image and os.path.isdir(image):
+        found = _locate_game_dir(image)
+        if found and check_game_dir(found)[0]:
+            return found
+    return GAME_DIR
+
+
+def extract_image(image, cfg, log, cancel=lambda: False):
+    """Image (ISO ou format géré par DolphinTool) -> GAME_DIR ; un dossier déjà extrait est utilisé sur place. Renvoie le dossier du disque."""
+    if os.path.isdir(image):
+        found = _locate_game_dir(image)
+        if not found:
+            raise PrepareError("Ce dossier ne contient pas sys/main.dol et files/.")
+        log("Dossier déjà extrait utilisé sur place : " + found)
+        return found
+    if not os.path.isfile(image):
+        raise PrepareError("Image introuvable : " + image)
+    tmp = os.path.join(ROOT, "build", "_extract")
+    shutil.rmtree(tmp, ignore_errors=True)
+    os.makedirs(tmp, exist_ok=True)
+    ext = os.path.splitext(image)[1].lower()
+    done = False
+    sys.path.insert(0, HERE)
+    try:
+        import wiidisc
+        key = wiidisc.load_common_key(HERE)
+        if ext == ".iso" and key:
+            log("Extraction (ISO, clé commune fournie par l'utilisateur) ...")
+            try:
+                d = wiidisc.WiiDisc(image, key)
+                try:
+                    total = os.path.getsize(image)
+                    state = {"n": 0, "last": -1}
+
+                    def prog(n):
+                        state["n"] += n
+                        pc = state["n"] * 100 // max(1, total)
+                        if pc != state["last"] and pc % 5 == 0:
+                            state["last"] = pc
+                            log(f"  {pc} %")
+                    d.extract(os.path.join(tmp, "DATA"), prog, cancel)
+                finally:
+                    d.close()
+                done = True
+            except wiidisc.DiscError as e:
+                log("Extraction interne impossible : " + str(e))
+    finally:
+        if HERE in sys.path:
+            sys.path.remove(HERE)
+    if not done:
+        tool = find_dolphin_tool(cfg)
+        if not tool:
+            raise PrepareError("Aucun moyen d'extraire l'image : installez Dolphin (DolphinTool.exe est détecté automatiquement, ou indiquez son chemin), "
+                               "ou extrayez le disque vous-même (Dolphin : clic droit > Propriétés > Système de fichiers > extraire) puis choisissez le dossier. "
+                               "Pour une ISO, vous pouvez aussi fournir votre clé commune Wii dans launcher/common-key.txt.")
+        log("Extraction par DolphinTool (cela peut prendre plusieurs minutes) ...")
+        proc = subprocess.Popen([tool, "extract", "-i", image, "-o", tmp, "-g", "-q"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        while True:
+            try:
+                out, _ = proc.communicate(timeout=0.5)
+                break
+            except subprocess.TimeoutExpired:
+                if cancel():
+                    proc.kill()
+                    proc.communicate()
+                    shutil.rmtree(tmp, ignore_errors=True)
+                    raise PrepareError("Extraction annulée.")
+        if proc.returncode:
+            raise PrepareError("DolphinTool a échoué : " + (out or "")[-400:])
+    found = _locate_game_dir(tmp)
+    if not found:
+        raise PrepareError("L'extraction n'a produit ni sys/main.dol ni files/.")
+    shutil.rmtree(GAME_DIR, ignore_errors=True)
+    shutil.move(found, GAME_DIR)
+    shutil.rmtree(tmp, ignore_errors=True)
+    return GAME_DIR
+
+
+def ensure_symbols(log):
+    p = find_symbols()
+    if p:
+        return p
+    dst = SYMBOLS_PATHS[0]
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    log("Téléchargement de symbols.txt (projet de décompilation pbr-ret/pbr-decomp, 1,4 Mo) ...")
+    try:
+        with urllib.request.urlopen(SYMBOLS_URL, timeout=60) as r:
+            data = r.read()
+    except Exception as e:
+        raise PrepareError("Téléchargement impossible (" + str(e) + "). Placez symbols.txt de pbr-decomp (config/RPBP01/) dans build/symbols.txt.")
+    if hashlib.sha256(data).hexdigest() != SYMBOLS_SHA256:
+        raise PrepareError("symbols.txt téléchargé ne correspond pas à la version attendue (empreinte différente).")
+    with open(dst, "wb") as f:
+        f.write(data)
+    return dst
+
+
+class _LogWriter(io.TextIOBase):
+    def __init__(self, log):
+        self.log, self.buf = log, ""
+
+    def write(self, s):
+        self.buf += s
+        while "\n" in self.buf:
+            line, self.buf = self.buf.split("\n", 1)
+            if line.strip():
+                self.log(line)
+        return len(s)
+
+    def flush(self):
+        if self.buf.strip():
+            self.log(self.buf)
+        self.buf = ""
+
+
+def _run_module(modname, argv, log, env=None):
+    """Exécute recomp.<modname>.main() dans ce processus (sans Python séparé), en capturant sa sortie."""
+    if ROOT not in sys.path:
+        sys.path.insert(0, ROOT)
+    saved_argv, saved_env = sys.argv, dict(os.environ)
+    sys.argv = [modname] + argv
+    os.environ.update(env or {})
+    w = _LogWriter(log)
+    try:
+        mod = importlib.import_module("recomp." + modname)
+        if modname == "build" and env and env.get("PBR_GCC"):
+            setattr(mod, "GCC", env["PBR_GCC"])
+        with contextlib.redirect_stdout(w), contextlib.redirect_stderr(w):
+            try:
+                rc = mod.main()
+            except SystemExit as e:
+                rc = e.code or 0
+        w.flush()
+        return int(rc or 0)
+    finally:
+        sys.argv = saved_argv
+        os.environ.clear()
+        os.environ.update(saved_env)
+
+
+def generate(symbols, log, gdir=None):
+    log("Génération du code C depuis main.dol (1 à 2 minutes) ...")
+    rc = _run_module("gen", ["--dol", os.path.join(gdir or GAME_DIR, "sys", "main.dol"), "--symbols", symbols], log)
+    if rc:
+        raise PrepareError("La génération du code C a échoué (code %d)." % rc)
+
+
+def compile_game(cfg, log):
+    gcc = find_gcc(cfg)
+    if not gcc:
+        raise PrepareError("Compilateur MinGW-w64 introuvable. Installez-le (winget install BrechtSanders.WinLibs.POSIX.UCRT, ou w64devkit / MSYS2) "
+                           "ou indiquez le chemin de gcc.exe dans le lanceur.")
+    env = {"PBR_GCC": gcc, "PATH": os.path.dirname(gcc) + os.pathsep + os.environ.get("PATH", "")}
+    variants = [([], "pbr_recomp.exe")] + ([(["--arch", "v3"], "pbr_recomp_v3.exe")] if cpu_has_avx2() else [])
+    for extra, exe in variants:
+        log("Compilation de " + exe + " (la première fois : ~10 minutes) ...")
+        ok = False
+        for _attempt in range(2):   # une édition de liens peut échouer juste après une compilation complète : on la refait
+            rc = _run_module("build", ["--opt=-O2"] + extra, log, env)
+            if rc == 0 and os.path.isfile(os.path.join(BUILD_DIR, exe)):
+                ok = True
+                break
+        if not ok:
+            raise PrepareError("La compilation de " + exe + " a échoué (voir le journal).")
+
+
+def pgo_training_ok(rc, journal):
+    """L'entraînement PGO est représentatif si le jeu s'est terminé normalement et que le témoin du menu de combat (dernière étape de
+    auto_battle_timed.txt, texte cherché en mémoire) s'est déclenché avant son délai de 3 000 lectures."""
+    m = re.search(r"segment 8/8 declenche a la lecture \d+ \(attente (\d+)\)", journal)
+    return rc == 0 and m is not None and int(m.group(1)) < 3000
+
+
+def optimize_pgo(cfg, log):
+    """Optimisation guidée par profil (facultative, ~35 min) : exécutable instrumenté, parcours automatique chronométré jusqu'au premier combat
+    (recomp/tools/auto_battle_timed.txt, sans image de référence, en mode déterministe), puis recompilation avec le profil. Le parcours est
+    validé par le témoin du menu de combat ; sinon le profil est jugé non représentatif et l'exécutable normal est conservé (renvoie False)."""
+    gcc = find_gcc(cfg)
+    if not gcc:
+        raise PrepareError("Compilateur MinGW-w64 introuvable.")
+    env = {"PBR_GCC": gcc, "PATH": os.path.dirname(gcc) + os.pathsep + os.environ.get("PATH", "")}
+    arch = ["--arch", "v3"] if cpu_has_avx2() else []
+    target = os.path.join(BUILD_DIR, "pbr_recomp_v3.exe" if arch else "pbr_recomp.exe")
+    log("Optimisation guidée par profil : compilation instrumentée (~10 minutes) ...")
+    if _run_module("build", ["--opt=-O2", "--pgo", "gen"] + arch, log, env) or not os.path.isfile(os.path.join(BUILD_DIR, "pbr_pgogen.exe")):
+        raise PrepareError("La compilation instrumentée a échoué (voir le journal).")
+    log("Entraînement : parcours automatique jusqu'au premier combat, sans fenêtre (~25 minutes) ...")
+    work = os.path.join(BUILD_DIR, "pgo-train")
+    os.makedirs(work, exist_ok=True)
+    trace = os.path.join(work, "entrainement.log")
+    gdir = game_dir(cfg)
+    cmd = [os.path.join(BUILD_DIR, "pbr_pgogen.exe"), "--dol", os.path.join(gdir, "sys", "main.dol"), "--files", os.path.join(gdir, "files"),
+           "--det", "--hidden", "--mute", "--auto", os.path.join(ROOT, "recomp", "tools", "auto_battle_timed.txt"),
+           "--shot", "31000", os.path.join(work, "fin.bmp"), "--exit-after-shot"]
+    with open(trace, "w", encoding="utf8", errors="replace") as lf:
+        rc = subprocess.run(cmd, cwd=ROOT, stdout=lf, stderr=subprocess.STDOUT).returncode
+    txt = open(trace, encoding="utf8", errors="replace").read()
+    if not pgo_training_ok(rc, txt):
+        log("Entraînement incomplet (combat non atteint) : optimisation abandonnée, l'exécutable normal est conservé.")
+        return False
+    log("Compilation optimisée par le profil (~10 minutes) ...")
+    if _run_module("build", ["--opt=-O2", "--pgo", "use"] + arch, log, env) or not os.path.isfile(target):
+        raise PrepareError("La compilation optimisée a échoué (voir le journal) ; relancez « Préparer le jeu » sans l'optimisation.")
+    with open(PGO_MARK, "w") as f:
+        f.write("optimise par profil" + chr(10))
+    for tmp in (os.path.join(BUILD_DIR, "pbr_pgogen.exe"), os.path.join(work, "fin.bmp")):   # fichiers d'entraînement devenus inutiles
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+    log("Optimisation guidée par profil terminée.")
+    return True
+
+
+def prepare(cfg, log, cancel=lambda: False):
+    """Pipeline complet : image -> game/ -> symboles -> C -> exécutables. Chaque étape déjà faite est sautée."""
+    image = cfg.get("image", "")
+    gdir = game_dir(cfg)
+    ok, _ = check_game_dir(gdir) if os.path.isdir(gdir) else (False, "")
+    if not ok:
+        if not image:
+            raise PrepareError("Choisissez d'abord l'image de votre disque (ISO, RVZ, WBFS...) ou un dossier déjà extrait.")
+        gdir = extract_image(image, cfg, log, cancel)
+        ok, msg = check_game_dir(gdir)
+        if not ok:
+            raise PrepareError(msg)
+    else:
+        log("Disque déjà extrait : étape sautée.")
+    sym = ensure_symbols(log)
+    gen_dir = os.path.join(BUILD_DIR, "gen")
+    if not os.path.isfile(os.path.join(gen_dir, "sources.txt")):
+        generate(sym, log, gdir)
+    else:
+        log("Code C déjà généré : étape sautée.")
+    if not find_exe():
+        if os.path.isfile(PGO_MARK):
+            os.remove(PGO_MARK)
+        compile_game(cfg, log)
+    else:
+        log("Exécutable déjà compilé : étape sautée.")
+    if cfg.get("pgo") and not os.path.isfile(PGO_MARK):
+        optimize_pgo(cfg, log)
+    log("Prêt. Vous pouvez lancer le jeu.")
+
+
+# ------------------------------------------------------------------------------------------------ lancement
+
+def build_command(cfg, st=None):
+    exe = find_exe()
+    gdir = game_dir(cfg)
+    cmd = [exe, "--dol", os.path.join(gdir, "sys", "main.dol"), "--files", os.path.join(gdir, "files"),
+           "--window", str(cfg["window"][0]), str(cfg["window"][1])]
+    env = dict(os.environ)
+    env["PBR_GXTHREAD"] = "1" if cfg.get("gx_thread", True) else "0"
+    return cmd, env
+
+
+def status(cfg):
+    """État des prérequis : liste de (nom, ok, détail)."""
+    out = []
+    gdir = game_dir(cfg)
+    ok, msg = check_game_dir(gdir) if os.path.isdir(gdir) else (False, "pas encore extrait")
+    out.append(("Disque extrait", ok, (gdir + " — " + msg) if ok and msg else (gdir if ok else msg)))
+    out.append(("symbols.txt", bool(find_symbols()), find_symbols() or "sera téléchargé"))
+    out.append(("DolphinTool", bool(find_dolphin_tool(cfg)), find_dolphin_tool(cfg) or "introuvable (facultatif si dossier extrait ou clé commune)"))
+    out.append(("Compilateur gcc", bool(find_gcc(cfg)), find_gcc(cfg) or "introuvable"))
+    out.append(("Code C généré", os.path.isfile(os.path.join(BUILD_DIR, "gen", "sources.txt")), ""))
+    out.append(("Exécutable", bool(find_exe()), find_exe() or "à compiler"))
+    return out
+
+
+def exit_message(code):
+    """Explication d'un code de sortie anormal du jeu (codes de boot.c et erreurs Windows courantes au chargement)."""
+    u = code & 0xFFFFFFFF
+    if code == 2:
+        return "Le programme du jeu (main.dol) est introuvable ou illisible. Relancez « Préparer le jeu » avec l'image de votre disque."
+    if code == 3:
+        return ("OpenGL 3.3 est indisponible : installez ou mettez à jour le pilote de la carte graphique (le pilote « Carte vidéo de base "
+                "Microsoft » ne suffit pas), branchez l'écran sur cette carte, et évitez le Bureau à distance.")
+    if u == 0xC0000135:
+        return ("Une DLL nécessaire au jeu est introuvable (souvent libwinpthread-1.dll, avec un exécutable compilé avant le 23 novembre 2026). "
+                "Supprimez build\\recomp\\pbr_recomp*.exe puis relancez « Préparer le jeu » pour recompiler.")
+    if u == 0xC000001D:
+        return "Instruction processeur non prise en charge : supprimez build\\recomp\\pbr_recomp_v3.exe pour utiliser la variante de base."
+    if u == 0xC0000005:
+        return "Le jeu s'est arrêté sur une erreur d'accès mémoire (code 0xC0000005). Consultez le journal (pbr-recomp.log) pour le détail."
+    return "Code de sortie %d (0x%08X). Consultez le journal (pbr-recomp.log) pour le détail." % (code, u)
+
+
+def launch(cfg, log=print):
+    exe = find_exe()
+    if not exe:
+        raise PrepareError("Exécutable introuvable : lancez d'abord « Préparer le jeu ».")
+    cmd, env = build_command(cfg)
+    logf = open(os.path.join(HERE, "pbr-recomp.log"), "w", encoding="utf8", errors="replace")
+    return subprocess.Popen(cmd, cwd=ROOT, env=env, stdout=logf, stderr=subprocess.STDOUT), logf

@@ -1,0 +1,34 @@
+# Fonctions du SDK Wii remplacées par du code natif (HLE).
+#
+# - Les noms implémentés sont détectés automatiquement : toute macro HLE(Nom) dans
+#   recomp/runtime/hle_*.c remplace la fonction du jeu portant ce nom.
+# - stub-re : expression régulière ; les fonctions correspondantes (et non implémentées)
+#   deviennent des stubs qui journalisent le premier appel et renvoient 0.
+# - keep : noms laissés en code recompilé même s'ils correspondent à stub-re.
+#
+# Une fonction stubée n'est PAS un travail terminé : la liste des appels réels est
+# écrite dans le journal d'exécution pour être remplacée par de vraies implémentations.
+
+# Fonctions sans nom dans symbols.txt, remplacées par adresse.
+# fn_802EA66C : NANDCheckAsync(blocs, inodes, u32* reponse, callback, bloc) ; le vrai code interroge le service ES d'IOS.
+addr: 0x802EA66C NANDCheckAsync
+# Bibliothèque DSP (sans nom dans symbols.txt) : voir hle_audio.c.
+addr: 0x8029AF00 DSPCheckInit
+addr: 0x8029AE40 DSPInit
+addr: 0x8029AF08 DSPAddTask
+addr: 0x8029AF78 DSPAssertTask
+addr: 0x8029ADF8 DSPCheckMailToDSP
+addr: 0x8029AE2C DSPSendMailToDSP
+
+# Crochet d'entree : la reverberation AXFX (code du jeu recompile) est executee par un fil hote dedie (ax_aux.c) pour liberer le fil CPU.
+entry-hook: 0x802928E4 aux_offload
+
+stub-re: ^(EXI|SI)[A-Z]
+stub-re: ^AI[A-Z]
+stub-re: ^DSP[A-Z]
+stub-re: ^(IPC|IOS_)
+stub-re: ^NAND
+stub-re: ^DVDLow
+stub-re: ^(WPAD|KPAD)
+stub-re: ^SC[A-Z]
+stub-re: ^(DBInit|InitMetroTRK_BBA)$
