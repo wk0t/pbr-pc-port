@@ -28,6 +28,9 @@ typedef ptrdiff_t GLsizeiptr_;
 #define GL_TEXTURE0 0x84C0
 #define GL_TEXTURE1 0x84C1
 #define GL_R32F 0x822E
+#ifndef GL_DEPTH_CLAMP
+#define GL_DEPTH_CLAMP 0x864F
+#endif
 #ifndef GL_RED
 #define GL_RED 0x1903
 #endif

@@ -1719,10 +1719,15 @@ static void gxr_draw_impl(int prim, int vat, int count, const uint8_t* data) {
     {   /* PBR_TEXTRACE=adresse (hexadécimale) : journalise l'état complet des dessins qui utilisent cette texture (diagnostic) */
         static long long ta = -2; if (ta == -2) { const char* e = getenv("PBR_TEXTRACE"); ta = e ? (long long)strtoul(e, NULL, 16) : -1; }
         static long long tf = -2; if (tf == -2) { const char* e = getenv("PBR_DRAWTRACE"); tf = e ? atoll(e) : -1; }   /* PBR_DRAWTRACE=image : tous les dessins de cette image */
+        {   /* PBR_DRAWTRACE_READ=n : trace l'image en cours quand le jeu atteint sa n-ième lecture des manettes (repère des scénarios --auto) */
+            static long long tr = -2; if (tr == -2) { const char* e = getenv("PBR_DRAWTRACE_READ"); tr = e ? atoll(e) : -1; }
+            extern int input_reads_count(void);
+            if (tr >= 0 && input_reads_count() >= tr) { tf = (long long)frame_no; tr = -1; hle_log("[textrace] lecture %d -> image %llu\n", input_reads_count(), (unsigned long long)frame_no); }
+        }
         if (ta >= 0 || (tf >= 0 && (long long)frame_no == tf)) for (int u = 0; u < 8; u++) {
             uint32_t ad = (gx.bp[(u < 4 ? 0x94 : 0xB4) + (u & 3)] & 0xFFFFFF) << 5;
             if (!(tf >= 0 && (long long)frame_no == tf && u == 0) && ad != (uint32_t)ta) continue;
-            if (tf >= 0 && (long long)frame_no == tf) hle_log("[textrace] tex0 %08X vp %.1f %.1f %.1f %.1f %.1f %.1f proj %g %g %g %g %g %g o%u sco %05X%c", ad,
+            if (tf >= 0 && (long long)frame_no == tf) hle_log("[textrace] tex1 %08X img1 %06X mode1 %06X%c", (gx.bp[0x95] & 0xFFFFFF) << 5, gx.bp[0x89], gx.bp[0x81], 10), hle_log("[textrace] tex0 %08X vp %.1f %.1f %.1f %.1f %.1f %.1f proj %g %g %g %g %g %g o%u sco %05X%c", ad,
                     xff(0x101A), xff(0x101B), xff(0x101C), xff(0x101D), xff(0x101E), xff(0x101F), xff(0x1020), xff(0x1021), xff(0x1022), xff(0x1023), xff(0x1024), xff(0x1025), gx.xf[0x1026] & 1, gx.bp[0x59], 10);
             if (tf >= 0 && (long long)frame_no == tf) { uint32_t pm = (gx.xf[0x1018] & 0x3F) * 4;   /* matrice de position courante (ligne de translation) */
                 hle_log("[textrace] pmtx %u : %.3f %.3f %.3f %.3f | %.3f %.3f %.3f %.3f | %.3f %.3f %.3f %.3f%c", pm / 4, xff(pm), xff(pm + 1), xff(pm + 2), xff(pm + 3), xff(pm + 4), xff(pm + 5), xff(pm + 6), xff(pm + 7), xff(pm + 8), xff(pm + 9), xff(pm + 10), xff(pm + 11), 10); }
@@ -1736,6 +1741,25 @@ static void gxr_draw_impl(int prim, int vat, int count, const uint8_t* data) {
             break;
         }
     }
+    /* PBR_PIXPROBE=texture (hexadécimale) : pour les dessins de cette texture, lit la couleur et la profondeur de l'EFB au centre des sommets avant et après le dessin (diagnostic d'un dessin invisible) */
+    static long long probe_tex = -2; if (probe_tex == -2) { const char* e = getenv("PBR_PIXPROBE"); probe_tex = e ? (long long)strtoul(e, NULL, 16) : -1; }
+    int probe = 0, ppx = 0, ppy = 0; float pdz = 0;
+    if (probe_tex >= 0 && count > 0 && (long long)((gx.bp[0x94] & 0xFFFFFF) << 5) == probe_tex) {
+        static int nprobe; if (nprobe++ < 60) {
+            float sx = 0, sy = 0, sz = 0; for (int i = 0; i < count; i++) { float w = vbuf[i].clip[3]; if (w == 0) w = 1e-6f; sx += vbuf[i].clip[0] / w; sy += vbuf[i].clip[1] / w; sz += vbuf[i].clip[2] / w; }
+            sx /= count; sy /= count; sz /= count;
+            ppx = (int)((sx + 1) * 0.5f * SW); ppy = (int)((sy + 1) * 0.5f * SH); pdz = (sz + 1) * 0.5f;
+            if (ppx >= 0 && ppx < SW && ppy >= 0 && ppy < SH) probe = 1;
+        }
+    }
+    if (probe) {
+        batch_flush(); glFinish();
+        uint8_t px[4]; float dz = -1;
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, efb_fbo); glReadBuffer(GL_COLOR_ATTACHMENT0);
+        glReadPixels(ppx, ppy, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px); glReadPixels(ppx, ppy, 1, 1, GL_DEPTH_COMPONENT, GL_FLOAT, &dz);
+        hle_log("[probe] image %llu avant : pixel %d,%d rgba %u %u %u %u profondeur %.6f ; sommets profondeur %.6f n=%d c0 %.3f %.3f %.3f %.3f blend=%06X z=%06X genmode=%06X cmask=%06X\n", (unsigned long long)frame_no, ppx, ppy,
+                px[0], px[1], px[2], px[3], dz, pdz, count, vbuf[0].c0[0], vbuf[0].c0[1], vbuf[0].c0[2], vbuf[0].c0[3], gx.bp[0x41], gx.bp[0x40], gx.bp[0x00], gx.bp[0x42]);
+    }
     if (bidx_n && (nt != b_nt || mode != b_mode || bv_n + (size_t)count > BATCH_MAX_VERTS || bidx_n + n > BATCH_MAX_IDX)) batch_flush();
     size_t stride_f = (size_t)(12 + 3 * nt);
     if ((bv_n + (size_t)count) * stride_f > bv_cap) { bv_cap = (bv_n + (size_t)count) * stride_f * 2 + 4096; bv = (float*)realloc(bv, bv_cap * 4); }
@@ -1747,6 +1771,13 @@ static void gxr_draw_impl(int prim, int vat, int count, const uint8_t* data) {
     }
     for (size_t k = 0; k < n; k++) bidx[bidx_n + k] = (uint32_t)bv_n + tidx[k];
     bv_n += (size_t)count; bidx_n += n; b_nt = nt; b_mode = mode;
+    if (probe) {
+        batch_flush(); glFinish();
+        uint8_t px[4]; float dz = -1;
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, efb_fbo); glReadBuffer(GL_COLOR_ATTACHMENT0);
+        glReadPixels(ppx, ppy, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px); glReadPixels(ppx, ppy, 1, 1, GL_DEPTH_COMPONENT, GL_FLOAT, &dz);
+        hle_log("[probe]   apres : rgba %u %u %u %u profondeur %.6f\n", px[0], px[1], px[2], px[3], dz);
+    }
     {   /* PBR_BISECT=image : pour cette image, vide le tampon après chaque dessin et journalise les changements de luminance de l'EFB (recherche du dessin qui rend l'écran noir) */
         static long long bis = -2; if (bis == -2) { const char* e = getenv("PBR_BISECT"); bis = e ? atoll(e) : -1; }
         static unsigned dn; static long long lastlum = -1; static long long bisn = -1; if (bisn < 0) { const char* e = getenv("PBR_BISECT_N"); bisn = e ? atoll(e) : 6; }
@@ -1836,6 +1867,12 @@ static void fmtconv(GLuint dst_fbo, int tw, int th, int rfmt, int inten) {
                          " else if(u_fmt==2){ int v=(Y>>4)*17; q=ivec4(v,v,v,(p.a>>4)*17); }\n"
                          " else if(u_fmt==3){ q=ivec4(Y,Y,Y,p.a); }\n"
                          " else if(u_fmt==4){ q=ivec4(((p.r>>3)*255)/31,((p.g>>2)*255)/63,((p.b>>3)*255)/31,255); }\n"
+                         " else if(u_fmt==7){ q=ivec4(p.a); }\n"
+                         " else if(u_fmt==8){ q=ivec4(p.r); }\n"
+                         " else if(u_fmt==9){ q=ivec4(p.g); }\n"
+                         " else if(u_fmt==10){ q=ivec4(p.b); }\n"
+                         " else if(u_fmt==11){ q=ivec4(p.g,p.g,p.g,p.r); }\n"
+                         " else if(u_fmt==12){ q=ivec4(p.b,p.b,p.b,p.g); }\n"
                          " else if(p.a>=224){ q=ivec4(((p.r>>3)*255)/31,((p.g>>3)*255)/31,((p.b>>3)*255)/31,255); }\n"
                          " else { q=ivec4((p.r>>4)*17,(p.g>>4)*17,(p.b>>4)*17,((p.a>>5)*255)/7); }\n"
                          " o=vec4(q)/255.0; }\n";
@@ -1909,8 +1946,15 @@ static void efb_copy(uint32_t val) {
             tex_index_add(tex_count - 1);
             glGenTextures(1, &e->tex);
         }
-        int zmode = rfmt == 11 ? 0 : rfmt == 9 ? 1 : rfmt == 14 ? 2 : -1;   /* copie de profondeur : Z16 / Z8 / Z24X8 */
-        e->fmt = zmode == 0 ? 3 : zmode == 1 ? 1 : zmode == 2 ? 6 : rfmt; e->tlut_off = 0; e->tlut_fmt = 0;   /* un Z16 est relu comme une texture IA8, un Z8 comme I8, un Z24X8 comme RGBA8 */
+        /* Copie de profondeur seulement si l'EFB est au format Z24 (règle du matériel, comme Dolphin) ; sinon les codes 9 et 11 sont les
+         * copies couleur G8 et RG8. Le code 14 n'a pas de sens en couleur : toujours Z24X8. */
+        int isz = (gx.bp[0x43] & 7) == 3;
+        int zmode = rfmt == 14 ? 2 : !isz ? -1 : rfmt == 11 ? 0 : rfmt == 9 ? 1 : -1;   /* copie de profondeur : Z16 / Z8 / Z24X8 */
+        /* Format de texture équivalent : A8/R8/G8/B8 se relisent en I8, RG8/GB8 en IA8 (A = premier canal). Sans cette correspondance, une
+         * copie R8 (code 8) était rangée comme une texture C4 (format 8) et le jeu, qui la lit en I8, décodait la mémoire brute (nom de la
+         * jauge de PV 3D rayé). */
+        int tfmt = zmode == 0 ? 3 : zmode == 1 ? 1 : zmode == 2 ? 6 : (rfmt >= 7 && rfmt <= 10) ? 1 : (rfmt == 11 || rfmt == 12) ? 3 : rfmt;
+        e->fmt = tfmt; e->tlut_off = 0; e->tlut_fmt = 0;   /* un Z16 est relu comme une texture IA8, un Z8 comme I8, un Z24X8 comme RGBA8 */
         if (rfmt == 11) { static int zc; if (zc++ < 6) hle_log("[zlog] copie Z16 addr=%08X %dx%d (EFB %d,%d %dx%d) demi=%d val=%05X zmode=%06X pixfmt=%X\n", addr, tw, th, x, y, w, h, half, (unsigned)val, gx.bp[0x40], gx.bp[0x43]); }
         { static int lg = -1; if (lg < 0) lg = getenv("PBR_COPYLOG") != NULL; if (lg) hle_log("[copie-texture] image %llu addr=%08X %dx%d (EFB %d,%d %dx%d) fmt=%d demi=%d pixfmt=%X clear=%06X/%06X\n", (unsigned long long)frame_no, addr, tw, th, x, y, w, h, rfmt, half, gx.bp[0x43], gx.bp[0x4F], gx.bp[0x50]); }
         {   /* PBR_COPYDUMP=dossier[:largeur] : écrit le contenu EFB copié (RGBA, avant conversion) en BMP 32 bits, pour le diagnostic */
@@ -1940,7 +1984,7 @@ static void efb_copy(uint32_t val) {
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, copy_fbo);
         glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, e->tex, 0);
         glDisable(GL_SCISSOR_TEST);
-        int conv = zmode < 0 && rfmt >= 0 && rfmt <= 5 && !PBR_ENVF("PBR_NOFMTCONV");   /* conversion de format a l'ecriture de la copie (voir fmtconv) */
+        int conv = zmode < 0 && rfmt >= 0 && (rfmt <= 5 || (rfmt >= 7 && rfmt <= 12)) && !PBR_ENVF("PBR_NOFMTCONV");   /* conversion de format a l'ecriture de la copie (voir fmtconv) */
         if (conv) { conv_prepare(tw, th); glBindFramebuffer(GL_DRAW_FRAMEBUFFER, conv_fbo); }
         if (zmode >= 0) zcopy(copy_fbo, x, y, w, h, tw, th, zmode);
         else glBlitFramebuffer(x * g_scale, (EFB_H - (y + h)) * g_scale, (x + w) * g_scale, (EFB_H - y) * g_scale, 0, 0, tw, th, GL_COLOR_BUFFER_BIT, (half || g_scale > 1) ? GL_LINEAR : GL_NEAREST);
@@ -1948,8 +1992,8 @@ static void efb_copy(uint32_t val) {
         if (conv) fmtconv(copy_fbo, tw, th, rfmt, (int)((val >> 15) & 1));   /* format de pixel sans alpha (RGB8_Z24, RGB565_Z16...) : le materiel copie alpha = 0xFF */
         glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
         e->is_copy = 1; e->checked = tex_stamp; e->wrap_s = -1;
-        if (copy_encodable(rfmt)) pend_arm(e, addr, rfmt, tw, th, conv ? 0 : (int)((val >> 15) & 1));   /* texture deja convertie : pas de seconde conversion Y a la relecture */
-        else e->hash = hash_mem(PPC_MEM(addr), tex_bytes(rfmt, tw, th));
+        if (copy_encodable(tfmt)) pend_arm(e, addr, tfmt, tw, th, conv ? 0 : (int)((val >> 15) & 1));   /* texture deja convertie : pas de seconde conversion Y a la relecture */
+        else e->hash = hash_mem(PPC_MEM(addr), tex_bytes(tfmt, tw, th));
     }
     if (clear) clear_efb();
 }
@@ -2315,6 +2359,9 @@ int gxr_init(void) {
     for (int i = 0; i < 3; i++) glEnableVertexAttribArray((GLuint)i);
     glBindFramebuffer(GL_FRAMEBUFFER, efb_fbo);
     glClearColor(0, 0, 0, 1); glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    /* Profondeur bornée comme sur GX : le matériel sature la profondeur à 0xFFFFFF au lieu de découper au plan lointain. Sans cela, le quadrilatère
+     * d'effacement de profondeur que le jeu pose exactement au plan lointain (avant la jauge de PV 3D) donnait z/w = 1,0000001 et était découpé. */
+    glEnable(GL_DEPTH_CLAMP);
     gl_ok = 1;
     shc_open();
     hle_log("[gx] moteur de rendu OpenGL initialise (EFB %dx%d, echelle %d, anisotrope %d)\n", SW, SH, g_scale, g_aniso);

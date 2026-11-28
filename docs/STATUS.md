@@ -12,7 +12,7 @@ Verified on Windows 11 with an RTX 3060 Laptop GPU (development machine). No min
 ## Known issues
 
 - Lucas and Dawn's Battle Pass portraits are framed on the legs (their skeleton is not animated when the portrait is rendered; other trainers are correct).
-- The floating HP gauge shown under a Pokémon when it is hit (visible in the original game) is not displayed: the game does not issue those draws in the port. Investigation in progress.
+- Fixed (28 Nov 2026): the floating 3D HP gauge under a Pokémon that is hit now appears with its name, as in the original game (depth clamping like GX hardware; 8-bit EFB copy formats mapped to I8/IA8 textures).
 - First appearance of a visual effect may still stutter once while its shader is compiled (cached afterwards).
 
 ## Not available
