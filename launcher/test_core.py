@@ -98,6 +98,13 @@ class Tests(unittest.TestCase):
         self.assertEqual(calls, ["cc", "gen", "cc"])
         core.prepare({}, lambda m: None)              # rien de changé
         self.assertEqual(calls, ["cc", "gen", "cc"])
+        stamps["cur"] = ("g2", "r3")                   # compilation interrompue : l'empreinte « en cours » force la reprise
+        core.compile_game.side_effect = core.PrepareError("coupure")
+        with self.assertRaises(core.PrepareError):
+            core.prepare({}, lambda m: None)
+        core.compile_game.side_effect = lambda *a: calls.append("cc")
+        core.prepare({}, lambda m: None)
+        self.assertEqual(calls, ["cc", "gen", "cc", "cc"])
 
     def test_bigpicture_fullscreen(self):
         with mock.patch.object(core, "find_exe", return_value="pbr.exe"), mock.patch.dict(os.environ, {"RECOMPLAUNCHER_MODE": "bigpicture"}):

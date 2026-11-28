@@ -458,7 +458,7 @@ class App(tk.Tk if tk else object):
         self._logline("Installation du compilateur par winget ...")
 
         def work():
-            r = subprocess.run(["winget", "install", "-e", "--id", "BrechtSanders.WinLibs.POSIX.UCRT", "--accept-package-agreements", "--accept-source-agreements"], capture_output=True, text=True)
+            r = subprocess.run(["winget", "install", "-e", "--id", "BrechtSanders.WinLibs.POSIX.UCRT", "--accept-package-agreements", "--accept-source-agreements"], capture_output=True, text=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             self._logline((r.stdout or "")[-600:] + (r.stderr or "")[-300:])
             self.after(0, self._refresh)
         threading.Thread(target=work, daemon=True).start()

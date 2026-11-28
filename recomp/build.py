@@ -37,7 +37,7 @@ def compile_one(src, obj, opt, includes):
         cmd.append(f"-DPPC_READ_ADDR={READ_ADDR}")
     for i in includes:
         cmd += ["-I", str(i)]
-    r = subprocess.run(cmd, capture_output=True, text=True)
+    r = subprocess.run(cmd, capture_output=True, text=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))   # pas de fenêtre de console par fichier (lanceur sans console)
     return src, r.returncode, r.stderr[-3000:]
 
 
@@ -131,7 +131,7 @@ def main():
             if compile_one(s, obj / (s.stem + ".o"), args.opt, includes)[1]:
                 return 1
         ldx = os.environ.get("PBR_LDFLAGS", "").split()   # drapeaux d'édition de liens supplémentaires (ex. -fprofile-generate)
-        r = subprocess.run([GCC, "-static", "-o", args.exe] + [str(o) for o in objs] + ["-lm", "-lwinmm", "-lopengl32", "-lgdi32", "-luser32", "-lwindowscodecs", "-lole32", "-luuid"] + ldx, capture_output=True, text=True)
+        r = subprocess.run([GCC, "-static", "-o", args.exe] + [str(o) for o in objs] + ["-lm", "-lwinmm", "-lopengl32", "-lgdi32", "-luser32", "-lwindowscodecs", "-lole32", "-luuid"] + ldx, capture_output=True, text=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         if not r.returncode:
             break
         if attempt:

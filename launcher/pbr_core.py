@@ -235,7 +235,7 @@ def extract_image(image, cfg, log, cancel=lambda: False):
                                "ou extrayez le disque vous-même (Dolphin : clic droit > Propriétés > Système de fichiers > extraire) puis choisissez le dossier. "
                                "Pour une ISO, vous pouvez aussi fournir votre clé commune Wii dans launcher/common-key.txt.")
         log("Extraction par DolphinTool (cela peut prendre plusieurs minutes) ...")
-        proc = subprocess.Popen([tool, "extract", "-i", image, "-o", tmp, "-g", "-q"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        proc = subprocess.Popen([tool, "extract", "-i", image, "-o", tmp, "-g", "-q"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         while True:
             try:
                 out, _ = proc.communicate(timeout=0.5)
@@ -374,7 +374,7 @@ def optimize_pgo(cfg, log):
            "--det", "--hidden", "--mute", "--auto", os.path.join(ROOT, "recomp", "tools", "auto_battle_timed.txt"),
            "--shot", "31000", os.path.join(work, "fin.bmp"), "--exit-after-shot"]
     with open(trace, "w", encoding="utf8", errors="replace") as lf:
-        rc = subprocess.run(cmd, cwd=ROOT, stdout=lf, stderr=subprocess.STDOUT).returncode
+        rc = subprocess.run(cmd, cwd=ROOT, stdout=lf, stderr=subprocess.STDOUT, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).returncode
     txt = open(trace, encoding="utf8", errors="replace").read()
     if not pgo_training_ok(rc, txt):
         log("Entraînement incomplet (combat non atteint) : optimisation abandonnée, l'exécutable normal est conservé.")
@@ -418,6 +418,7 @@ def read_stamp():
 
 
 def write_stamp(stamp):
+    os.makedirs(BUILD_DIR, exist_ok=True)   # installation neuve : build/recomp n'existe pas encore
     with open(BUILD_STAMP, "w", encoding="utf8") as f:
         f.write(stamp[0] + " " + stamp[1] + chr(10))
 
@@ -443,16 +444,15 @@ def prepare(cfg, log, cancel=lambda: False):
     if old is None and find_exe() and os.path.isfile(os.path.join(gen_dir, "sources.txt")):
         old = cur   # installation antérieure à l'empreinte : considérée à jour (comportement d'avant)
     if not os.path.isfile(os.path.join(gen_dir, "sources.txt")) or (old is not None and old[0] != cur[0]):
-        if os.path.isfile(BUILD_STAMP):
-            os.remove(BUILD_STAMP)   # une préparation interrompue ne doit jamais sembler terminée
+        write_stamp(("en-cours", "en-cours"))   # une préparation interrompue ne doit jamais sembler terminée (ni passer pour une installation ancienne)
         generate(sym, log, gdir)
         old = None
     else:
         log("Code C déjà généré : étape sautée.")
     if not find_exe() or old != cur:
-        for p in (PGO_MARK, BUILD_STAMP):
-            if os.path.isfile(p):
-                os.remove(p)
+        if os.path.isfile(PGO_MARK):
+            os.remove(PGO_MARK)
+        write_stamp((cur[0], "en-cours"))   # code C à jour, exécutables en cours : une reprise ne recompile que
         compile_game(cfg, log)
         write_stamp(cur)
     else:
@@ -528,7 +528,8 @@ def launch(cfg, log=print):
         except OSError:
             pass
     logf = open(log, "w", encoding="utf8", errors="replace")
-    return subprocess.Popen(cmd, cwd=ROOT, env=env, stdout=logf, stderr=subprocess.STDOUT), logf
+    # CREATE_NO_WINDOW : le jeu est un programme console ; lancé depuis le lanceur, sa sortie va dans le journal, sans fenêtre de console
+    return subprocess.Popen(cmd, cwd=ROOT, env=env, stdout=logf, stderr=subprocess.STDOUT, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)), logf
 
 
 # ------------------------------------------------------------------------------------------------ sauvegardes
