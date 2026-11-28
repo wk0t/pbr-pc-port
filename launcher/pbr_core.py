@@ -31,11 +31,13 @@ SYMBOLS_URL = "https://raw.githubusercontent.com/pbr-ret/pbr-decomp/2f00145d6b48
 SYMBOLS_SHA256 = "6103c6c326572b5163d422d931f994ce1e936b79e7fbad7e75e873f7cae184b4"
 SYMBOLS_PATHS = [os.path.join(ROOT, "build", "symbols.txt"), os.path.join(ROOT, "research", "pbr-decomp", "config", "RPBP01", "symbols.txt")]
 
-DEFAULT_CONFIG = {"image": "", "dolphin_tool": "", "gcc": "", "window": [1024, 768], "gx_thread": True, "pgo": False, "minimize": True}
+DEFAULT_CONFIG = {"image": "", "dolphin_tool": "", "gcc": "", "window": [1024, 768], "gx_thread": True, "pgo": False, "minimize": True, "mods": True, "texdump": False}
+BUILD_STAMP = os.path.join(BUILD_DIR, "build-stamp.txt")   # empreintes des sources ayant produit le code C et les exécutables en place
 PGO_MARK = os.path.join(BUILD_DIR, "pgo-ok.txt")   # présent : l'exécutable en place a été optimisé par profil
 DEFAULT_SETTINGS = {"scale": 1, "aniso": 0, "fullscreen": 0, "limit60": 1, "volume": 100, "mute": 0, "fps": 0, "reverb": 1, "widescreen": 0, "upscale": 0, "sharp": 2,
                     "language": 3, "soundmode": 1, "clock": 0,
-                    "vsync": 0, "aspect": 0, "oscursor": 0, "priority": 0, "bgpause": 0}   # console Wii : langue (SCGetLanguage), son (SCGetSoundMode), date AAAAMMJJHHMM (0 = horloge du PC)
+                    "vsync": 0, "aspect": 0, "oscursor": 0, "priority": 0, "bgpause": 0,
+                    "bright": 100, "contrast": 100, "satur": 100, "gamma": 100, "pixfilter": 0}   # console Wii : langue (SCGetLanguage), son (SCGetSoundMode), date AAAAMMJJHHMM (0 = horloge du PC)
 
 
 class PrepareError(Exception):
@@ -391,8 +393,38 @@ def optimize_pgo(cfg, log):
     return True
 
 
+def source_stamps():
+    """(générateur, moteur) : empreintes du recompilateur (recomp/*.py) et du moteur (recomp/runtime/*.c, *.h). Une nouvelle version du
+    portage (mise à jour par RecompLauncher ou à la main) change ces fichiers : le code C est alors régénéré et/ou recompilé."""
+    out = []
+    for sub, pats in (("recomp", ("*.py",)), (os.path.join("recomp", "runtime"), ("*.c", "*.h"))):
+        h = hashlib.sha256()
+        for pat in pats:
+            for p in sorted(glob.glob(os.path.join(ROOT, sub, pat))):
+                h.update(os.path.basename(p).encode())
+                with open(p, "rb") as f:
+                    h.update(f.read().replace(b"\r\n", b"\n"))
+        out.append(h.hexdigest()[:16])
+    return tuple(out)
+
+
+def read_stamp():
+    try:
+        with open(BUILD_STAMP, encoding="utf8") as f:
+            parts = f.read().split()
+        return (parts[0], parts[1]) if len(parts) >= 2 else None
+    except OSError:
+        return None
+
+
+def write_stamp(stamp):
+    with open(BUILD_STAMP, "w", encoding="utf8") as f:
+        f.write(stamp[0] + " " + stamp[1] + chr(10))
+
+
 def prepare(cfg, log, cancel=lambda: False):
-    """Pipeline complet : image -> game/ -> symboles -> C -> exécutables. Chaque étape déjà faite est sautée."""
+    """Pipeline complet : image -> game/ -> symboles -> C -> exécutables. Chaque étape déjà faite est sautée ; après une mise à jour du
+    portage (empreintes des sources différentes), le code C est régénéré si le recompilateur a changé et les exécutables sont recompilés."""
     image = cfg.get("image", "")
     gdir = game_dir(cfg)
     ok, _ = check_game_dir(gdir) if os.path.isdir(gdir) else (False, "")
@@ -407,15 +439,24 @@ def prepare(cfg, log, cancel=lambda: False):
         log("Disque déjà extrait : étape sautée.")
     sym = ensure_symbols(log)
     gen_dir = os.path.join(BUILD_DIR, "gen")
-    if not os.path.isfile(os.path.join(gen_dir, "sources.txt")):
+    cur, old = source_stamps(), read_stamp()
+    if old is None and find_exe() and os.path.isfile(os.path.join(gen_dir, "sources.txt")):
+        old = cur   # installation antérieure à l'empreinte : considérée à jour (comportement d'avant)
+    if not os.path.isfile(os.path.join(gen_dir, "sources.txt")) or (old is not None and old[0] != cur[0]):
+        if os.path.isfile(BUILD_STAMP):
+            os.remove(BUILD_STAMP)   # une préparation interrompue ne doit jamais sembler terminée
         generate(sym, log, gdir)
+        old = None
     else:
         log("Code C déjà généré : étape sautée.")
-    if not find_exe():
-        if os.path.isfile(PGO_MARK):
-            os.remove(PGO_MARK)
+    if not find_exe() or old != cur:
+        for p in (PGO_MARK, BUILD_STAMP):
+            if os.path.isfile(p):
+                os.remove(p)
         compile_game(cfg, log)
+        write_stamp(cur)
     else:
+        write_stamp(cur)
         log("Exécutable déjà compilé : étape sautée.")
     if cfg.get("pgo") and not os.path.isfile(PGO_MARK):
         optimize_pgo(cfg, log)
@@ -431,6 +472,12 @@ def build_command(cfg, st=None):
            "--window", str(cfg["window"][0]), str(cfg["window"][1])]
     env = dict(os.environ)
     env["PBR_GXTHREAD"] = "1" if cfg.get("gx_thread", True) else "0"
+    if os.environ.get("RECOMPLAUNCHER_MODE") == "bigpicture":
+        cmd.append("--fullscreen")   # RecompLauncher, mode Big Picture : plein écran d'emblée
+    if not cfg.get("mods", True):
+        env["PBR_NOMODS"] = "1"   # mods/textures ignoré
+    if cfg.get("texdump", False):
+        env["PBR_TEXDUMP_PNG"] = os.path.join(ROOT, "mods", "dump")   # textures du jeu en PNG, nommées comme les packs Dolphin
     return cmd, env
 
 

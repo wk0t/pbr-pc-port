@@ -10,6 +10,8 @@
 #include <share.h>
 #include <io.h>
 #include "glf.h"
+#include "mods.h"
+#include "menu.h"
 #include "gx.h"
 #include "hle.h"
 
@@ -425,9 +427,16 @@ static TexEntry* find_texture(int unit) {
                 if (f) { fwrite(mem, 1, nbytes, f); fclose(f); }
             }
         }
+        int uw = w, uh = h;
+        if (mods_active()) {   /* mods : texture de remplacement du joueur (packs au format Dolphin), éventuellement plus grande */
+            uint32_t pbase = (toff * 256) & (sizeof tlut_mem / 2 - 1); int pent = fmt == 8 ? 16 : fmt == 9 ? 256 : 16384;
+            if (pbase + (uint32_t)pent > sizeof tlut_mem / 2) pent = (int)(sizeof tlut_mem / 2 - pbase);
+            int ow, oh; uint8_t* rep = mods_texture(mem, nbytes, w, h, fmt, isc ? &tlut_mem[pbase] : NULL, pent, rgba, &ow, &oh);
+            if (rep) { free(rgba); rgba = rep; uw = ow; uh = oh; }
+        }
         glBindTexture(GL_TEXTURE_2D, e->tex);
         glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, uw, uh, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
         e->mips = 0;   /* les niveaux de mipmap sont generes a la demande (voir params) */
         free(rgba);
         e->hash = hsh; e->checked = tex_stamp; e->is_copy = 0; e->wrap_s = -1;
@@ -2243,6 +2252,40 @@ static int nis_present(int x0, int y0, int dw, int dh) {
  * (retrace VI) peut tomber au milieu du flux de dessins du jeu ; sans cela, les derniers dessins en attente (le curseur Poké Ball, dessiné
  * en fin d'image) étaient émis dans la fenêtre puis effacés, au lieu de l'EFB. */
 void gxr_sync(void) { if (gl_ok) gl_sync(); }
+/* Réglages d'image du joueur (luminosité, contraste, saturation, gamma ; 100 = neutre) : passe finale sur la zone de l'image dans la fenêtre,
+ * après la mise à l'échelle (simple, FSR ou NIS). Aucune passe quand tout est neutre. */
+static void color_post(int x0, int y0, int dw, int dh) {
+    extern Settings g_set;
+    if (g_set.bright == 100 && g_set.contrast == 100 && g_set.satur == 100 && g_set.gamma == 100) return;
+    static GLuint prog, tex, u_p; static int tw, th;
+    if (!prog) {
+        const char* vs = "#version 330 core\nout vec2 v_uv;\nvoid main(){ vec2 p=vec2((gl_VertexID<<1)&2, gl_VertexID&2); v_uv=p; gl_Position=vec4(p*2.0-1.0,0.0,1.0); }\n";
+        const char* fs = "#version 330 core\nin vec2 v_uv; out vec4 o; uniform sampler2D u_tex; uniform vec4 u_p;\n"
+                         "void main(){ vec3 c=texture(u_tex,v_uv).rgb; c=pow(max(c,vec3(0.0)),vec3(1.0/u_p.w)); c*=u_p.x; c=(c-0.5)*u_p.y+0.5;\n"
+                         " float l=dot(c,vec3(0.299,0.587,0.114)); c=mix(vec3(l),c,u_p.z); o=vec4(clamp(c,0.0,1.0),1.0); }\n";
+        GLuint v = compile(GL_VERTEX_SHADER, vs), f = compile(GL_FRAGMENT_SHADER, fs);
+        prog = glCreateProgram(); glAttachShader(prog, v); glAttachShader(prog, f); glLinkProgram(prog);
+        u_p = (GLuint)glGetUniformLocation(prog, "u_p");
+        glUseProgram(prog); glUniform1i(glGetUniformLocation(prog, "u_tex"), 0);
+        glGenTextures(1, &tex);
+    }
+    glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, tex);
+    if (tw != dw || th != dh) {
+        tw = dw; th = dh;
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, dw, dh, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, x0, y0, dw, dh);
+    glDisable(GL_SCISSOR_TEST); glDisable(GL_DEPTH_TEST); glDisable(GL_BLEND); glDisable(GL_CULL_FACE); glColorMask(1, 1, 1, 1);
+    glViewport(x0, y0, dw, dh);
+    glUseProgram(prog);
+    glUniform4f((GLint)u_p, g_set.bright / 100.0f, g_set.contrast / 100.0f, g_set.satur / 100.0f, g_set.gamma / 100.0f);
+    glBindVertexArray(vao);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+}
+
 void gxr_blit_to_screen(int w, int h) {
     gl_sync();
     extern void platform_display_rect(int, int, int*, int*, int*, int*);
@@ -2251,7 +2294,7 @@ void gxr_blit_to_screen(int w, int h) {
     if (g_upscale && (dw > xfb_w * g_scale || dh > xfb_h * g_scale)) {
         glDisable(GL_SCISSOR_TEST); glDisable(GL_DEPTH_TEST); glDisable(GL_BLEND); glDisable(GL_CULL_FACE); glColorMask(1, 1, 1, 1);
         glActiveTexture(GL_TEXTURE0);
-        if (g_upscale == 1 ? fsr_present(x0, y0, dw, dh) : nis_present(x0, y0, dw, dh)) { frame_ready = 0; return; }
+        if (g_upscale == 1 ? fsr_present(x0, y0, dw, dh) : nis_present(x0, y0, dw, dh)) { color_post(x0, y0, dw, dh); frame_ready = 0; return; }
     }
     /* Dessin d'un triangle plein écran texturé (plus fiable que glBlitFramebuffer vers le tampon par défaut). */
     static GLuint prog, u_scale;
@@ -2273,10 +2316,14 @@ void gxr_blit_to_screen(int w, int h) {
     glUniform2f((GLint)u_scale, (float)xfb_w / EFB_W, (float)xfb_h / EFB_H);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, xfb_tex);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    {   /* mise à l'échelle nette (pixels du rendu interne visibles) ou lisse */
+        extern Settings g_set; GLint f = g_set.pixfilter ? GL_NEAREST : GL_LINEAR;
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, f); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, f);
+    }
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glBindVertexArray(vao);
     glDrawArrays(GL_TRIANGLES, 0, 3);
+    color_post(x0, y0, dw, dh);
     frame_ready = 0;
 }
 

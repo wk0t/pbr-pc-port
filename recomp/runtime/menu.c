@@ -13,7 +13,7 @@
 #define GL_R8 0x8229
 #define GL_RED 0x1903
 
-Settings g_set = { 1, 0, 0, 1, 100, 0, 0, 1, 0, 0, 2, 3, 1, 0, 0, 0, 0, 0, 0 };
+Settings g_set = { 1, 0, 0, 1, 100, 0, 0, 1, 0, 0, 2, 3, 1, 0, 0, 0, 0, 0, 0, 100, 100, 100, 100, 0 };
 int g_paused;
 volatile int g_bg_paused;
 int g_menu_open;
@@ -59,6 +59,11 @@ void settings_load(void) {
         else if (!strcmp(line, "oscursor")) g_set.oscursor = v != 0;
         else if (!strcmp(line, "priority")) g_set.priority = v != 0;
         else if (!strcmp(line, "bgpause")) g_set.bgpause = v != 0;
+        else if (!strcmp(line, "bright")) g_set.bright = v < 50 ? 50 : v > 150 ? 150 : v;
+        else if (!strcmp(line, "contrast")) g_set.contrast = v < 50 ? 50 : v > 150 ? 150 : v;
+        else if (!strcmp(line, "satur")) g_set.satur = v < 0 ? 0 : v > 200 ? 200 : v;
+        else if (!strcmp(line, "gamma")) g_set.gamma = v < 50 ? 50 : v > 200 ? 200 : v;
+        else if (!strcmp(line, "pixfilter")) g_set.pixfilter = v != 0;
         else if (!strcmp(line, "clock")) { long long c = strtoll(eq + 1, NULL, 10); g_set.clock = (c >= 200001010000LL && c <= 203512312359LL) ? c : 0; }
     }
     fclose(f);
@@ -68,6 +73,7 @@ void settings_save(void) {
     FILE* f = fopen(SETTINGS_FILE, "w");
     if (!f) return;
     fprintf(f, "scale=%d\naniso=%d\nfullscreen=%d\nlimit60=%d\nvolume=%d\nmute=%d\nfps=%d\nreverb=%d\nwidescreen=%d\nupscale=%d\nsharp=%d\nlanguage=%d\nsoundmode=%d\nclock=%lld\nvsync=%d\naspect=%d\noscursor=%d\npriority=%d\nbgpause=%d\n", g_set.scale, g_set.aniso, g_set.fullscreen, g_set.limit60, g_set.volume, g_set.mute, g_set.show_fps, g_set.reverb, g_set.widescreen, g_set.upscale, g_set.sharp, g_set.language, g_set.soundmode, g_set.clock, g_set.vsync, g_set.aspect, g_set.oscursor, g_set.priority, g_set.bgpause);
+    fprintf(f, "bright=%d\ncontrast=%d\nsatur=%d\ngamma=%d\npixfilter=%d\n", g_set.bright, g_set.contrast, g_set.satur, g_set.gamma, g_set.pixfilter);
     fclose(f);
 }
 
@@ -266,7 +272,7 @@ static void activate(int i, int dir) {
     switch (i) {
     case 19: close_menu(); platform_request_screenshot(); break;
     case 20: show_help = !show_help; break;
-    case 21: { Settings d = { 1, 0, 0, 1, 100, 0, 0, 1, 0, 0, 2, 3, 1, 0, 0, 0, 0, 0, 0 }; d.show_fps = g_set.show_fps; d.language = g_set.language; d.clock = g_set.clock; g_set = d; settings_apply(0); settings_save(); } break;   /* la langue et la date de la console sont conservées */
+    case 21: { Settings d = { 1, 0, 0, 1, 100, 0, 0, 1, 0, 0, 2, 3, 1, 0, 0, 0, 0, 0, 0, 100, 100, 100, 100, 0 }; d.show_fps = g_set.show_fps; d.language = g_set.language; d.clock = g_set.clock; g_set = d; settings_apply(0); settings_save(); } break;   /* la langue et la date de la console sont conservées */
     case 22: close_menu(); break;
     case 23: close_menu(); sched_quit(); break;
     }

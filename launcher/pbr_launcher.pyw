@@ -11,6 +11,7 @@ pbr-settings.cfg, partagé avec le menu en jeu (F1).
   python launcher/pbr_launcher.pyw --print-cmd         affiche la ligne de commande de lancement
 """
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -230,6 +231,23 @@ class App(tk.Tk if tk else object):
         self.var_lim = self._check(d, 6, "Limiter à 60 images/s (le jeu est calé sur 60 Hz)", self.st["limit60"])
         self.var_fps = self._check(d, 7, "Afficher le compteur d'images", self.st["fps"])
 
+        # --- Image
+        t = self._tab(nb, "Image")
+        c = self._card(t, "Image (réglages du joueur, 100 % = image d'origine)")
+        self.img_vars, self.img_lbls = {}, {}
+        for row, (key, label, lo, hi) in enumerate((("bright", "Luminosité", 50, 150), ("contrast", "Contraste", 50, 150),
+                                                     ("satur", "Saturation", 0, 200), ("gamma", "Gamma", 50, 200)), start=1):
+            ttk.Label(c, text=label, style="Card.TLabel").grid(row=row, column=0, sticky="w")
+            var = tk.IntVar(value=int(self.st.get(key, 100)))
+            lbl = ttk.Label(c, text="%d %%" % var.get(), style="Card.TLabel", width=6)
+            ttk.Scale(c, from_=lo, to=hi, variable=var, orient="horizontal", length=320,
+                      command=lambda v, l=lbl, x=var: (x.set(int(float(v))), l.configure(text="%d %%" % int(float(v))))).grid(row=row, column=1, sticky="w", padx=8)
+            lbl.grid(row=row, column=2, sticky="w")
+            self.img_vars[key] = var
+            self.img_lbls[key] = lbl
+        self.var_pixf = self._check(c, 5, "Mise à l'échelle nette (pixels du rendu visibles, sans lissage ; idéal avec « pixels entiers »)", self.st.get("pixfilter", 0))
+        ttk.Button(c, text="Image d'origine", command=lambda: [(v.set(100), self.img_lbls[k].configure(text="100 %")) for k, v in self.img_vars.items()]).grid(row=6, column=0, sticky="w", pady=(8, 0))
+
         # --- Son
         t = self._tab(nb, "Son")
         s = self._card(t, "Son")
@@ -287,6 +305,12 @@ class App(tk.Tk if tk else object):
         ttk.Button(bar, text="Dossier des sauvegardes", command=self._open_saves).pack(side="left")
         ttk.Button(bar, text="Vider le cache de shaders", command=self._clear_shaders).pack(side="left", padx=8)
         ttk.Button(bar, text="Réglages par défaut", command=self._defaults).pack(side="left")
+        m = self._card(t, "Mods (textures de remplacement, format des packs Dolphin)")
+        self.var_mods = self._check(m, 1, "Activer les mods (images tex1_*.png dans le dossier mods/textures, sous-dossiers compris)", self.cfg.get("mods", True))
+        self.var_dump = self._check(m, 2, "Extraire les textures du jeu pendant la partie (mods/dump, pour créer un pack)", self.cfg.get("texdump", False))
+        mb = ttk.Frame(m, style="Card.TFrame")
+        mb.grid(row=3, column=0, columnspan=4, sticky="w", pady=(10, 0))
+        ttk.Button(mb, text="Dossier des mods", command=self._open_mods).pack(side="left")
         o = self._card(t, "Outils (seulement si besoin)")
         ttk.Label(o, text="DolphinTool.exe", style="Card.TLabel").grid(row=1, column=0, sticky="w")
         self.var_dol = tk.StringVar(value=self.cfg.get("dolphin_tool", ""))
@@ -299,6 +323,11 @@ class App(tk.Tk if tk else object):
         ttk.Button(o, text="Installer…", command=self._install_gcc).grid(row=2, column=3, padx=(4, 0), pady=(4, 0), sticky="w")
         self.lbl_tools = ttk.Label(o, text="", style="Muted.TLabel", wraplength=780, justify="left")
         self.lbl_tools.grid(row=3, column=0, columnspan=4, sticky="w", pady=(6, 0))
+
+    def _open_mods(self):
+        d = os.path.join(core.ROOT, "mods", "textures")
+        os.makedirs(d, exist_ok=True)
+        os.startfile(d)
 
     # ------------------------------------------------------------------ état
     def _logline(self, s):
@@ -317,12 +346,15 @@ class App(tk.Tk if tk else object):
         self.cfg["gx_thread"] = self.var_thr.get()
         self.cfg["pgo"] = bool(self.var_pgo.get())
         self.cfg["minimize"] = bool(self.var_min.get())
+        self.cfg["mods"] = bool(self.var_mods.get())
+        self.cfg["texdump"] = bool(self.var_dump.get())
         self.st.update(scale=dict(SCALES)[self.var_scale.get()], aniso=dict(ANISO)[self.var_aniso.get()], fullscreen=int(self.var_full.get()),
                        upscale=dict(UPSCALE)[self.var_up.get()], sharp=dict(SHARP)[self.var_sharp.get()],
                        limit60=int(self.var_lim.get()), volume=int(self.var_vol.get()), mute=int(self.var_mute.get()), fps=int(self.var_fps.get()),
                        reverb=int(self.var_rev.get()), widescreen=int(self.var_wide.get()), language=dict(LANGS)[self.var_lang.get()],
                        soundmode=dict(SOUNDS)[self.var_snd.get()], vsync=int(self.var_vsync.get()), aspect=dict(ASPECTS)[self.var_aspect.get()],
-                       oscursor=int(self.var_oscur.get()), priority=int(self.var_prio.get()), bgpause=int(self.var_bgp.get()))
+                       oscursor=int(self.var_oscur.get()), priority=int(self.var_prio.get()), bgpause=int(self.var_bgp.get()),
+                       pixfilter=int(self.var_pixf.get()), **{k: int(v.get()) for k, v in self.img_vars.items()})
         try:
             self.st["clock"] = parse_clock(self.var_clock.get())
         except ValueError:
@@ -491,21 +523,98 @@ class App(tk.Tk if tk else object):
             messagebox.showinfo("Journal", "Aucun journal pour l'instant.")
 
 
+def attach_console():
+    """Exe PyInstaller sans fenêtre (--windowed) : sys.stdout vaut None. Quand un programme (RecompLauncher) fournit des tubes, on les
+    reprend pour que --prepare et --status écrivent quelque chose ; lancé par un double clic, rien ne change."""
+    if sys.stdout is not None and sys.__stdout__ is not None:
+        return
+    try:
+        import ctypes
+        import msvcrt
+        k32 = ctypes.windll.kernel32
+        k32.GetStdHandle.restype = ctypes.c_void_p
+        for name, std in (("stdout", -11), ("stderr", -12)):
+            h = k32.GetStdHandle(std)
+            if h and h != ctypes.c_void_p(-1).value:
+                f = os.fdopen(msvcrt.open_osfhandle(h, os.O_WRONLY), "w", encoding="utf-8", errors="replace", buffering=1)
+                setattr(sys, name, f)
+                setattr(sys, "__" + name + "__", f)
+    except (OSError, AttributeError, ValueError):
+        pass
+
+
+# Avancement de --prepare pour RecompLauncher (lignes « progress 0.4 Texte ») : repères selon les messages de pbr_core.
+PROGRESS_MARKS = (("Extraction", 0.05, "Extracting your disc"), ("Dossier déjà extrait", 0.2, "Using your extracted folder"),
+                  ("Disque déjà extrait", 0.2, "Disc already extracted"), ("Téléchargement de symbols", 0.22, "Downloading symbols.txt"),
+                  ("Génération du code C", 0.25, "Generating C code from main.dol"), ("Code C déjà généré", 0.4, "C code already generated"),
+                  ("Compilation de pbr_recomp.exe", 0.42, "Compiling the game (about 10 minutes)"),
+                  ("Compilation de pbr_recomp_v3.exe", 0.7, "Compiling the AVX2 version"),
+                  ("Exécutable déjà compilé", 0.98, "Already built"), ("Optimisation guidée", 0.9, "Profile-guided optimisation"),
+                  ("Prêt.", 1.0, "Ready"))
+
+
+def progress_line(msg):
+    for key, frac, text in PROGRESS_MARKS:
+        if msg.startswith(key):
+            return "progress %g %s" % (frac, text)
+    m = re.search(r"(\d+) ?%", msg)
+    if m and msg.strip().endswith("%") and msg.strip()[:-1].strip().isdigit():   # avancement de l'extraction ISO (« 35 % »)
+        return "progress %.3f Extracting your disc (%s %%)" % (0.05 + 0.15 * int(m.group(1)) / 100.0, m.group(1))
+    return None
+
+
+def game_arg(argv):
+    """--game=CHEMIN ou --game CHEMIN (RecompLauncher), sinon l'argument suivant --prepare (forme historique)."""
+    for i, a in enumerate(argv):
+        if a.startswith("--game="):
+            return a[len("--game="):]
+        if a == "--game" and i + 1 < len(argv):
+            return argv[i + 1]
+    i = argv.index("--prepare") if "--prepare" in argv else -1
+    if 0 <= i < len(argv) - 1 and not argv[i + 1].startswith("--"):
+        return argv[i + 1]
+    return ""
+
+
 def cli(argv):
+    if any(a in argv for a in ("--status", "--prepare", "--print-cmd", "--play")):
+        attach_console()
     cfg = core.load_config()
     if "--status" in argv:
         for n, ok, d in core.status(cfg):
             print(("OK  " if ok else "KO  ") + n + ((" — " + d) if d else ""))
         return 0
     if "--prepare" in argv:
-        i = argv.index("--prepare")
-        if i + 1 < len(argv):
-            cfg["image"] = argv[i + 1]
+        image = game_arg(argv)
+        if image and os.environ.get("RECOMPLAUNCHER") == "1" and os.path.isdir(image):
+            # RecompLauncher : le jeu doit rester jouable sans la copie du joueur (keeps_copy) ; un dossier extrait est donc copié dans game/
+            found = core._locate_game_dir(image)
+            if found and not core.check_game_dir(core.GAME_DIR)[0]:
+                print("progress 0.05 Copying your extracted folder", flush=True)
+                import shutil
+                tmp = core.GAME_DIR + ".part"
+                shutil.rmtree(tmp, ignore_errors=True)
+                shutil.copytree(found, tmp)
+                shutil.rmtree(core.GAME_DIR, ignore_errors=True)
+                os.replace(tmp, core.GAME_DIR)
+            if found:
+                image = core.GAME_DIR
+        if image:
+            cfg["image"] = image
             core.save_config(cfg)
+
+        def out(m):
+            o = sys.__stdout__
+            if o is None:
+                return
+            pl = progress_line(m)
+            if pl:
+                print(pl, file=o, flush=True)
+            print(m, file=o, flush=True)   # sys.__stdout__ : la sortie de gen/build est redirigée vers ce journal pendant les étapes
         try:
-            core.prepare(cfg, lambda m: print(m, file=sys.__stdout__, flush=True))   # sys.__stdout__ : la sortie de gen/build est redirigee vers ce journal pendant les etapes
+            core.prepare(cfg, out)
         except core.PrepareError as e:
-            print("ERREUR : " + str(e))
+            print("ERREUR : " + str(e), file=sys.__stdout__ or sys.stderr, flush=True)
             return 1
         return 0
     if "--print-cmd" in argv:

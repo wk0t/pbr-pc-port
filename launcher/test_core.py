@@ -70,6 +70,52 @@ class Tests(unittest.TestCase):
         with self.assertRaises(core.PrepareError):
             core.import_dolphin_save(self.t, os.path.join(self.t, "n2"))
 
+    def test_prepare_rebuilds_after_update(self):
+        """Après une mise à jour du portage, --prepare recompile (moteur changé) ou régénère puis recompile (recompilateur changé)."""
+        bd = os.path.join(self.t, "build", "recomp")
+        os.makedirs(os.path.join(bd, "gen"))
+        open(os.path.join(bd, "gen", "sources.txt"), "w").write("x")
+        calls = []
+        stamps = {"cur": ("g1", "r1")}
+        patches = [mock.patch.object(core, "BUILD_DIR", bd), mock.patch.object(core, "BUILD_STAMP", os.path.join(bd, "build-stamp.txt")),
+                   mock.patch.object(core, "PGO_MARK", os.path.join(bd, "pgo-ok.txt")),
+                   mock.patch.object(core, "game_dir", return_value=self.t), mock.patch.object(core, "check_game_dir", return_value=(True, "")),
+                   mock.patch.object(core, "ensure_symbols", return_value="sym"), mock.patch.object(core, "find_exe", return_value="pbr.exe"),
+                   mock.patch.object(core, "source_stamps", side_effect=lambda: stamps["cur"]),
+                   mock.patch.object(core, "generate", side_effect=lambda *a: calls.append("gen")),
+                   mock.patch.object(core, "compile_game", side_effect=lambda *a: calls.append("cc"))]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        os.makedirs(self.t, exist_ok=True)
+        core.prepare({}, lambda m: None)              # installation sans empreinte : considérée à jour
+        self.assertEqual(calls, [])
+        stamps["cur"] = ("g1", "r2")                   # moteur modifié
+        core.prepare({}, lambda m: None)
+        self.assertEqual(calls, ["cc"])
+        stamps["cur"] = ("g2", "r2")                   # recompilateur modifié
+        core.prepare({}, lambda m: None)
+        self.assertEqual(calls, ["cc", "gen", "cc"])
+        core.prepare({}, lambda m: None)              # rien de changé
+        self.assertEqual(calls, ["cc", "gen", "cc"])
+
+    def test_bigpicture_fullscreen(self):
+        with mock.patch.object(core, "find_exe", return_value="pbr.exe"), mock.patch.dict(os.environ, {"RECOMPLAUNCHER_MODE": "bigpicture"}):
+            cmd, _ = core.build_command(dict(core.DEFAULT_CONFIG))
+        self.assertIn("--fullscreen", cmd)
+        with mock.patch.object(core, "find_exe", return_value="pbr.exe"), mock.patch.dict(os.environ, {"RECOMPLAUNCHER_MODE": "desktop"}):
+            cmd, _ = core.build_command(dict(core.DEFAULT_CONFIG))
+        self.assertNotIn("--fullscreen", cmd)
+
+    def test_mods_env(self):
+        with mock.patch.object(core, "find_exe", return_value="pbr.exe"):
+            _, env = core.build_command(dict(core.DEFAULT_CONFIG))
+            self.assertNotIn("PBR_NOMODS", env)          # mods actifs par défaut
+            self.assertNotIn("PBR_TEXDUMP_PNG", env)
+            _, env = core.build_command(dict(core.DEFAULT_CONFIG, mods=False, texdump=True))
+            self.assertEqual(env["PBR_NOMODS"], "1")
+            self.assertTrue(env["PBR_TEXDUMP_PNG"].endswith(os.path.join("mods", "dump")))
+
     def test_pgo_training_ok(self):
         ok = '[auto] segment 8/8 declenche a la lecture 28547 (attente 0) : "Que doit faire"'
         self.assertTrue(core.pgo_training_ok(0, ok))

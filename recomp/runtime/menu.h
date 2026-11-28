@@ -1,7 +1,7 @@
 /* Réglages et menu en jeu (menu.c). */
 #ifndef PBR_MENU_H
 #define PBR_MENU_H
-typedef struct { int scale, aniso, fullscreen, limit60, volume, mute, show_fps, reverb, widescreen, upscale, sharp, language, soundmode; long long clock; int vsync, aspect, oscursor, priority, bgpause; } Settings;
+typedef struct { int scale, aniso, fullscreen, limit60, volume, mute, show_fps, reverb, widescreen, upscale, sharp, language, soundmode; long long clock; int vsync, aspect, oscursor, priority, bgpause, bright, contrast, satur, gamma, pixfilter; } Settings;   /* bright..gamma : pourcentages (100 = neutre) ; pixfilter : 1 = mise à l'échelle nette */
 /* upscale : 0 bilinéaire, 1 AMD FSR 1, 2 NVIDIA NIS ; sharp : netteté 0 (maximale) à 4 (voir gx_render.c).
  * Console Wii (lus par le jeu au démarrage, comme sur la console) : language = valeur SCGetLanguage (1 anglais, 2 allemand, 3 français,
  * 4 espagnol, 5 italien, 6 néerlandais) ; soundmode = SCGetSoundMode (0 mono, 1 stéréo, 2 surround) ;
