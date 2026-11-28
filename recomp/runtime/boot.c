@@ -240,6 +240,35 @@ static LONG WINAPI crash_handler(EXCEPTION_POINTERS* e) {
 /* --hostprof fichier : échantillonne l'adresse d'instruction hôte du fil principal (1 ms) et écrit l'histogramme « adresse relative au module,
  * échantillons » toutes les 5 s (résolution des symboles hors ligne avec nm). Disponible dans toutes les versions. */
 #include <windows.h>
+/* Chien de garde (toujours actif hors --det) : si le jeu ne lit plus les manettes pendant 5 s alors qu'il n'est pas en pause, le journal
+ * reçoit l'état des threads du jeu (pile d'appels invitée) et l'adresse hôte où se trouvent le fil CPU et le fil GP, puis recommence
+ * toutes les 10 s tant que le blocage dure. Sert à diagnostiquer les gels signalés en jeu (aléatoires, non reproduits en --det). */
+static HANDLE wd_cpu;
+static DWORD WINAPI watchdog_main(LPVOID p) {
+    (void)p;
+    extern int input_reads_count(void); extern int g_paused, g_menu_open; extern volatile int g_bg_paused; extern HANDLE gp_thread_handle(void); extern void sched_dump(void);
+    int last = -1, still = 0;
+    for (;;) {
+        Sleep(1000);
+        int r = input_reads_count();
+        if (r != last || g_paused || g_bg_paused || g_menu_open || r < 120) { last = r; still = 0; continue; }
+        if (++still != 5 && (still < 5 || (still - 5) % 10)) continue;
+        hle_log("[watchdog] le jeu ne lit plus les manettes depuis %d s (lecture %d)\n", still, r);
+        HANDLE th[2] = { wd_cpu, gp_thread_handle() };
+        for (int k = 0; k < 2; k++) {
+            if (!th[k]) continue;
+            CONTEXT ctx; memset(&ctx, 0, sizeof ctx); ctx.ContextFlags = CONTEXT_CONTROL;
+            if (SuspendThread(th[k]) != (DWORD)-1) {
+                if (GetThreadContext(th[k], &ctx)) hle_log("[watchdog] fil %s : RIP=%p (module %p)\n", k ? "GP" : "CPU", (void*)ctx.Rip, (void*)GetModuleHandleA(NULL));
+                ResumeThread(th[k]);
+            }
+        }
+        sched_dump();
+        hle_log_flush();
+    }
+    return 0;
+}
+
 static HANDLE hp_thread, hp_target; static const char* hp_path;   /* PBR_PROFGP=1 : échantillonne le fil GP au lieu du fil CPU */
 static struct { uintptr_t rip; unsigned n; } hp_tab[1 << 16];
 static DWORD WINAPI hostprof(LPVOID p) {
@@ -343,6 +372,7 @@ int main(int argc, char** argv) {
                 (unsigned long long)(ppc_timebase() / 60750000ULL));
     }
     if (ppc_rt_init()) { fprintf(stderr, "memoire Wii indisponible\n"); return 2; }
+    { extern int g_det; if (!g_det && !getenv("PBR_NOWATCHDOG")) { DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &wd_cpu, 0, FALSE, DUPLICATE_SAME_ACCESS); CreateThread(NULL, 0, watchdog_main, NULL, 0, NULL); } }
     uint32_t entry;
     if (load_dol(dol, &entry)) {
         fatal_box(L"Pokémon Battle Revolution — disque introuvable",

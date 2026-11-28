@@ -385,7 +385,7 @@ void menu_present(int w, int h) {
     static unsigned long long t0; static int frames; static int fps_shown; unsigned long long now = host_now_us();
     frames++;
     if (now - t0 >= 1000000) { fps_shown = (int)((unsigned long long)frames * 1000000ull / (now - t0) + 0); frames = 0; t0 = now; }
-    if (!g_menu_open && !fps_on) return;
+    if (!g_menu_open && !fps_on && !g_bg_paused) return;
 
     if (!ui_ready) ui_init();
     float sc = (float)w / 1280.0f; if ((float)h / 720.0f < sc) sc = (float)h / 720.0f;
@@ -393,6 +393,7 @@ void menu_present(int w, int h) {
     if (g_menu_open) menu_input(w, h, sc, ox, oy);
     vn = 0;
     if (g_menu_open) draw_menu(sc, ox, oy, w, h);
+    if (g_bg_paused && !g_menu_open) { const char* m = "Pause : cliquez dans la fenêtre pour reprendre"; float tw = text_w(m, 26); rect(640 - tw / 2 - 20, 330, tw + 40, 52, 0x000000C0); text(640 - tw / 2, 342, m, 26, 0xFFCB05FF); }   /* pause hors de la fenêtre (réglage) : pas un gel */
     if (fps_on) { char b[32]; snprintf(b, sizeof b, "%d i/s", fps_shown); rect(8, 8, text_w(b, 24) + 20, 36, 0x000000B0); text(18, 12, b, 24, 0x7BD88FFF); }
     if (!vn) return;
 
@@ -410,4 +411,4 @@ void menu_present(int w, int h) {
     gxr_invalidate_state();
 }
 
-int menu_wants_redraw(void) { return g_menu_open; }
+int menu_wants_redraw(void) { return g_menu_open || g_bg_paused; }   /* image figée redessinée sous le menu ou le message de pause */

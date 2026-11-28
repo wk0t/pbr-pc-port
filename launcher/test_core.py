@@ -52,6 +52,24 @@ class Tests(unittest.TestCase):
             st2 = core.load_settings()
             self.assertEqual((st2["language"], st2["soundmode"], st2["clock"]), (1, 2, 202611271830))
 
+    def test_save_backup_restore_import(self):
+        nand = os.path.join(self.t, "nand")
+        self.assertEqual(core.backup_save(nand, os.path.join(self.t, "bk")), "")      # rien à copier
+        dol = os.path.join(self.t, "dolphin", "0001000052504250")
+        os.makedirs(os.path.join(dol, "GeniusPbr"))
+        open(os.path.join(dol, "GeniusPbr", "PbrSaveData"), "wb").write(b"SAVE1")
+        open(os.path.join(dol, "banner.bin"), "wb").write(b"BANNER")
+        with mock.patch.object(core, "SAVE_BACKUPS", os.path.join(self.t, "bk")):
+            core.import_dolphin_save(dol, nand)
+            self.assertEqual(open(os.path.join(nand, "GeniusPbr", "PbrSaveData"), "rb").read(), b"SAVE1")
+            z = core.backup_save(nand)
+            open(os.path.join(nand, "GeniusPbr", "PbrSaveData"), "wb").write(b"SAVE2")
+            core.restore_save(z, nand)
+            self.assertEqual(open(os.path.join(nand, "GeniusPbr", "PbrSaveData"), "rb").read(), b"SAVE1")
+            self.assertGreaterEqual(len(os.listdir(os.path.join(self.t, "bk"))), 2)   # copie automatique avant chaque remplacement
+        with self.assertRaises(core.PrepareError):
+            core.import_dolphin_save(self.t, os.path.join(self.t, "n2"))
+
     def test_pgo_training_ok(self):
         ok = '[auto] segment 8/8 declenche a la lecture 28547 (attente 0) : "Que doit faire"'
         self.assertTrue(core.pgo_training_ok(0, ok))

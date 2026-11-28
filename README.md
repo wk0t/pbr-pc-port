@@ -66,6 +66,14 @@ Executable options override them for one run: `--scale N`, `--aniso N`, `--upsca
 
 Saves live in `build/recomp/nand/` (the game's NAND home: `GeniusPbr/PbrSaveData` and `banner.bin`), the same files as a Dolphin or Wii save of the European version. Copy a Dolphin save from `Wii/title/00010000/52504250/data/` into `build/recomp/nand/` to use it, and set the console language to the language the save was created in.
 
+## Save management
+
+The launcher's **Saves** tab [Sauvegardes] copies your save to a dated zip, restores a copy, or imports a Dolphin save folder; a dated copy is always made before anything is replaced (`build/recomp/save-backups/`).
+
+## Troubleshooting
+
+The game log is `launcher/pbr-recomp.log` (previous runs: `pbr-recomp.1.log`, `pbr-recomp.2.log`). A watchdog writes the state of every game thread to it if the game stops reading input for 5 seconds while not paused. With "pause when the window is inactive" enabled, the game shows a pause message instead of freezing silently.
+
 ## Testing
 
 - Launcher: `python -m unittest launcher.test_core launcher.test_wiidisc`

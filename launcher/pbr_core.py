@@ -29,7 +29,7 @@ SYMBOLS_URL = "https://raw.githubusercontent.com/pbr-ret/pbr-decomp/2f00145d6b48
 SYMBOLS_SHA256 = "6103c6c326572b5163d422d931f994ce1e936b79e7fbad7e75e873f7cae184b4"
 SYMBOLS_PATHS = [os.path.join(ROOT, "build", "symbols.txt"), os.path.join(ROOT, "research", "pbr-decomp", "config", "RPBP01", "symbols.txt")]
 
-DEFAULT_CONFIG = {"image": "", "dolphin_tool": "", "gcc": "", "window": [1024, 768], "gx_thread": True, "pgo": False}
+DEFAULT_CONFIG = {"image": "", "dolphin_tool": "", "gcc": "", "window": [1024, 768], "gx_thread": True, "pgo": False, "minimize": True}
 PGO_MARK = os.path.join(BUILD_DIR, "pgo-ok.txt")   # présent : l'exécutable en place a été optimisé par profil
 DEFAULT_SETTINGS = {"scale": 1, "aniso": 0, "fullscreen": 0, "limit60": 1, "volume": 100, "mute": 0, "fps": 0, "reverb": 1, "widescreen": 0, "upscale": 0, "sharp": 2,
                     "language": 3, "soundmode": 1, "clock": 0,
@@ -469,5 +469,81 @@ def launch(cfg, log=print):
     if not exe:
         raise PrepareError("Exécutable introuvable : lancez d'abord « Préparer le jeu ».")
     cmd, env = build_command(cfg)
-    logf = open(os.path.join(HERE, "pbr-recomp.log"), "w", encoding="utf8", errors="replace")
+    log = os.path.join(HERE, "pbr-recomp.log")
+    for k in (2, 1):   # journaux des parties précédentes conservés (pbr-recomp.1.log, .2.log) : un gel ou un arrêt reste examinable
+        older = os.path.join(HERE, "pbr-recomp.%d.log" % k)
+        newer = log if k == 1 else os.path.join(HERE, "pbr-recomp.%d.log" % (k - 1))
+        try:
+            if os.path.isfile(newer):
+                os.replace(newer, older)
+        except OSError:
+            pass
+    logf = open(log, "w", encoding="utf8", errors="replace")
     return subprocess.Popen(cmd, cwd=ROOT, env=env, stdout=logf, stderr=subprocess.STDOUT), logf
+
+
+# ------------------------------------------------------------------------------------------------ sauvegardes
+
+NAND_DIR = os.path.join(BUILD_DIR, "nand")                # NAND du jeu : GeniusPbr/PbrSaveData + banner.bin
+SAVE_BACKUPS = os.path.join(BUILD_DIR, "save-backups")    # copies datées (zip)
+
+
+def save_present(nand=None):
+    return os.path.isfile(os.path.join(nand or NAND_DIR, "GeniusPbr", "PbrSaveData"))
+
+
+def backup_save(nand=None, dest_dir=None):
+    """Copie datée de la sauvegarde (zip de GeniusPbr/ et banner.bin). Renvoie le chemin du zip, ou "" s'il n'y a rien à copier."""
+    import time
+    import zipfile
+    nand = nand or NAND_DIR
+    if not save_present(nand):
+        return ""
+    dest_dir = dest_dir or SAVE_BACKUPS
+    os.makedirs(dest_dir, exist_ok=True)
+    path = os.path.join(dest_dir, time.strftime("sauvegarde-%Y%m%d-%H%M%S.zip"))
+    k = 1
+    while os.path.exists(path):
+        path = path[:-4] + "-%d.zip" % k
+        k += 1
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        for rel in ("GeniusPbr/PbrSaveData", "banner.bin"):
+            p = os.path.join(nand, *rel.split("/"))
+            if os.path.isfile(p):
+                z.write(p, rel)
+    return path
+
+
+def _install_save(files, nand):
+    """files : {"GeniusPbr/PbrSaveData": octets, "banner.bin": octets}. Sauvegarde actuelle copiée avant remplacement."""
+    if "GeniusPbr/PbrSaveData" not in files:
+        raise PrepareError("Ce fichier ne contient pas de sauvegarde (GeniusPbr/PbrSaveData).")
+    backup_save(nand)
+    for rel, data in files.items():
+        p = os.path.join(nand, *rel.split("/"))
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "wb") as f:
+            f.write(data)
+
+
+def restore_save(zip_path, nand=None):
+    import zipfile
+    nand = nand or NAND_DIR
+    with zipfile.ZipFile(zip_path) as z:
+        files = {n: z.read(n) for n in ("GeniusPbr/PbrSaveData", "banner.bin") if n in z.namelist()}
+    _install_save(files, nand)
+
+
+def import_dolphin_save(folder, nand=None):
+    """Dossier de sauvegarde Dolphin/Wii de la version européenne : .../0001000052504250 ou son sous-dossier data (GeniusPbr/ + banner.bin)."""
+    nand = nand or NAND_DIR
+    for base in (folder, os.path.join(folder, "data"), os.path.dirname(folder)):
+        p = os.path.join(base, "GeniusPbr", "PbrSaveData")
+        if os.path.isfile(p):
+            files = {"GeniusPbr/PbrSaveData": open(p, "rb").read()}
+            b = os.path.join(base, "banner.bin")
+            if os.path.isfile(b):
+                files["banner.bin"] = open(b, "rb").read()
+            _install_save(files, nand)
+            return base
+    raise PrepareError("Aucune sauvegarde trouvée : choisissez le dossier qui contient GeniusPbr (titre 00010000/52504250 de Dolphin).")

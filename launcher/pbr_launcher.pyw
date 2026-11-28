@@ -249,12 +249,28 @@ class App(tk.Tk if tk else object):
         ttk.Label(c, text=CONTROLS, style="Card.TLabel", wraplength=800, justify="left").grid(row=1, column=0, columnspan=4, sticky="w")
         self.var_oscur = self._check(c, 2, "Afficher aussi le curseur Windows au-dessus du jeu", self.st.get("oscursor", 0))
 
+        # --- Sauvegardes
+        t = self._tab(nb, "Sauvegardes")
+        v = self._card(t, "Votre partie")
+        self.lbl_save = ttk.Label(v, text="", style="Card.TLabel", wraplength=780, justify="left")
+        self.lbl_save.grid(row=1, column=0, columnspan=4, sticky="w")
+        bar = ttk.Frame(v, style="Card.TFrame")
+        bar.grid(row=2, column=0, columnspan=4, sticky="w", pady=(10, 0))
+        ttk.Button(bar, text="Copier ma sauvegarde", command=self._save_backup).pack(side="left")
+        ttk.Button(bar, text="Restaurer une copie…", command=self._save_restore).pack(side="left", padx=8)
+        ttk.Button(bar, text="Importer une sauvegarde Dolphin…", command=self._save_import).pack(side="left")
+        ttk.Button(bar, text="Ouvrir le dossier", command=self._open_saves).pack(side="left", padx=8)
+        ttk.Label(v, text="Une copie datée est faite automatiquement avant toute restauration ou importation (build/recomp/save-backups). "
+                  "Une sauvegarde n'est acceptée par le jeu que si la langue de la console est celle où elle a été créée.",
+                  style="Muted.TLabel", wraplength=780, justify="left").grid(row=3, column=0, columnspan=4, sticky="w", pady=(8, 0))
+
         # --- Avancé
         t = self._tab(nb, "Avancé")
         p = self._card(t, "Performances et système")
         self.var_thr = self._check(p, 1, "Fil de rendu dédié (recommandé sur processeur multicœur)", self.cfg.get("gx_thread", True))
         self.var_prio = self._check(p, 2, "Priorité haute pour le jeu (moins de saccades quand d'autres programmes tournent)", self.st.get("priority", 0))
         self.var_bgp = self._check(p, 3, "Mettre en pause quand la fenêtre du jeu n'est pas active", self.st.get("bgpause", 0))
+        self.var_min = self._check(p, 5, "Réduire le lanceur pendant la partie", self.cfg.get("minimize", True))
         bar = ttk.Frame(p, style="Card.TFrame")
         bar.grid(row=4, column=0, columnspan=4, sticky="w", pady=(10, 0))
         ttk.Button(bar, text="Dossier des sauvegardes", command=self._open_saves).pack(side="left")
@@ -289,6 +305,7 @@ class App(tk.Tk if tk else object):
         self.cfg["window"] = list(dict(WINDOWS)[self.var_win.get()])
         self.cfg["gx_thread"] = self.var_thr.get()
         self.cfg["pgo"] = bool(self.var_pgo.get())
+        self.cfg["minimize"] = bool(self.var_min.get())
         self.st.update(scale=dict(SCALES)[self.var_scale.get()], aniso=dict(ANISO)[self.var_aniso.get()], fullscreen=int(self.var_full.get()),
                        upscale=dict(UPSCALE)[self.var_up.get()], sharp=dict(SHARP)[self.var_sharp.get()],
                        limit60=int(self.var_lim.get()), volume=int(self.var_vol.get()), mute=int(self.var_mute.get()), fps=int(self.var_fps.get()),
@@ -314,8 +331,36 @@ class App(tk.Tk if tk else object):
         ready = bool(core.find_exe()) and st["Disque extrait"][0]
         self.btn.state(["!disabled"] if ready and not self.proc else ["disabled"])
         self.btn_prep.state(["disabled"] if self.busy else ["!disabled"])
+        self.lbl_save.configure(text=("Sauvegarde présente : " + os.path.join(core.NAND_DIR, "GeniusPbr", "PbrSaveData")) if core.save_present()
+                                else "Aucune sauvegarde pour l'instant : le jeu en crée une à la première partie, ou importez la vôtre.")
         if not self.proc and not self.lbl_run.cget("text"):
             self.lbl_run.configure(text="Prêt à jouer." if ready else "Préparez le jeu (onglet Jeu).")
+
+    def _save_backup(self):
+        z = core.backup_save()
+        messagebox.showinfo("Sauvegarde", ("Copie créée : " + z) if z else "Aucune sauvegarde à copier.")
+
+    def _save_restore(self):
+        if self.proc:
+            messagebox.showwarning("Sauvegarde", "Fermez le jeu avant de restaurer une sauvegarde."); return
+        f = filedialog.askopenfilename(title="Copie de sauvegarde", initialdir=core.SAVE_BACKUPS, filetypes=[("Copies de sauvegarde", "*.zip")])
+        if f:
+            try:
+                core.restore_save(f); messagebox.showinfo("Sauvegarde", "Sauvegarde restaurée (l'ancienne a été copiée).")
+            except (core.PrepareError, OSError, ValueError) as e:
+                messagebox.showerror("Sauvegarde", str(e))
+            self._refresh()
+
+    def _save_import(self):
+        if self.proc:
+            messagebox.showwarning("Sauvegarde", "Fermez le jeu avant d'importer une sauvegarde."); return
+        d = filedialog.askdirectory(title="Dossier de sauvegarde Dolphin (Wii/title/00010000/52504250/data)")
+        if d:
+            try:
+                core.import_dolphin_save(d); messagebox.showinfo("Sauvegarde", "Sauvegarde importée (l'ancienne a été copiée).")
+            except (core.PrepareError, OSError) as e:
+                messagebox.showerror("Sauvegarde", str(e))
+            self._refresh()
 
     def _open_saves(self):
         d = os.path.join(core.ROOT, "build", "recomp", "nand")
@@ -408,6 +453,8 @@ class App(tk.Tk if tk else object):
             messagebox.showerror("Lancement impossible", str(e))
             return
         self.lbl_run.configure(text="Jeu en cours…")
+        if self.cfg.get("minimize", True):
+            self.iconify()
         self._refresh()
         threading.Thread(target=self._wait, daemon=True).start()
 
@@ -418,6 +465,7 @@ class App(tk.Tk if tk else object):
 
     def _ended(self, code):
         self.proc = None
+        self.deiconify()
         self.st = core.load_settings()   # le menu en jeu a pu modifier les réglages
         self.lbl_run.configure(text="" if not code else f"Jeu terminé (code {code})")
         self._refresh()
