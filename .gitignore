@@ -9,6 +9,5 @@ pbr-settings.cfg
 capture-*.bmp
 launcher/config.json
 launcher/common-key.txt
-launcher/assets/
 recomp/tools/refs/
 PBR-Launcher.exe

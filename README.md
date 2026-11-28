@@ -36,7 +36,7 @@ python launcher\pbr_launcher.pyw
 2. Adjust the **Graphics** [Graphismes], **Sound** [Son], **Wii console** [Console Wii], **Controls** [Commandes] and **Advanced** [Avancé] tabs.
 3. Click **PLAY** [JOUER].
 
-Optional: put a square image at `launcher/assets/icon.png` and run `python launcher/make_icon.py` to get a window and shortcut icon (`launcher/assets/` is ignored by Git so personal images are never published).
+The launcher and the game window use the icon in `launcher/assets/` (`pbr.ico`, `icon96.png`). To use your own image, replace `launcher/assets/icon.png` and run `python launcher/make_icon.py`.
 
 Command line: `python launcher\pbr_launcher.pyw --status | --prepare IMAGE | --play | --print-cmd`.
 
