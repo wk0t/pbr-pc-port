@@ -82,7 +82,18 @@ class App(tk.Tk if tk else object):
                 self.iconbitmap(default=_asset("pbr.ico"))
             except tk.TclError:
                 pass
-        self.geometry("900x%d" % min(860, max(640, self.winfo_screenheight() - 100)))
+        # Fenêtre entière dans la zone de travail (hors barre des tâches), centrée : le bouton JOUER était à moitié caché en 1080p.
+        wx, wy, ww, wh = 0, 0, self.winfo_screenwidth(), self.winfo_screenheight() - 48
+        try:
+            import ctypes
+            from ctypes import wintypes
+            r = wintypes.RECT()
+            if ctypes.windll.user32.SystemParametersInfoW(0x30, 0, ctypes.byref(r), 0):   # SPI_GETWORKAREA
+                wx, wy, ww, wh = r.left, r.top, r.right - r.left, r.bottom - r.top
+        except Exception:
+            pass
+        h = min(860, max(600, wh - 90))   # 90 : barre de titre et bordures, même à 150 % d'échelle
+        self.geometry("900x%d+%d+%d" % (h, wx + max(0, (ww - 900) // 2), wy + max(0, min(40, wh - h - 90))))
         self.minsize(820, 620)
         self._style()
         self._build()

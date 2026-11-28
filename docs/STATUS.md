@@ -19,3 +19,4 @@ Verified on Windows 11 with an RTX 3060 Laptop GPU (development machine). No min
 
 - Nintendo Wi-Fi Connection: the official servers are closed. Plan: replace the DWC calls with a local PC-to-PC discovery and transport layer.
 - Nintendo DS connectivity (Pokémon import, DS Battle Mode): needs the DS wireless link. Plan: import from a DS save file supplied by the player.
+- Fixed (28 Nov 2026): after Alt+Tab or switching windows the game could not be brought back (a WM_MOUSELEAVE message storm when another window covered the game). Verified in fullscreen and windowed mode.

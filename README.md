@@ -19,7 +19,7 @@ Not available: Nintendo Wi-Fi Connection (servers shut down; a local PC-to-PC re
 ## Requirements
 
 - Windows 10/11 x64, a GPU with OpenGL 3.3 (a dedicated GPU is recommended).
-- Python 3.10+ **from python.org** (includes Tcl/Tk for the launcher window).
+- Python is **not** needed with the release package (`PBR-Launcher.exe`). To run the launcher from source: Python 3.10+ **from python.org** (includes Tcl/Tk).
 - MinGW-w64 GCC 13+ (x86-64). The launcher can install WinLibs through `winget`, or detects `C:\mingw64`, `C:\msys64\ucrt64`, `C:\w64devkit` or `PATH`.
 - Your own *Pokémon Battle Revolution* disc image, European version **RPBP01, revision 0**.
 - `symbols.txt` from the upstream decompilation project ([pbr-ret/pbr-decomp](https://github.com/pbr-ret/pbr-decomp), `config/RPBP01/symbols.txt`): downloaded automatically by the launcher (hash checked). Only function names and addresses are used.
@@ -27,6 +27,10 @@ Not available: Nintendo Wi-Fi Connection (servers shut down; a local PC-to-PC re
 The launcher and the in-game menu are currently in French; the steps below give the French labels in brackets.
 
 ## Quick start
+
+**Release package (recommended):** download `pbr-pc-port-<version>-windows.zip` from the [Releases](https://github.com/wk0t/pbr-pc-port/releases) page, extract it anywhere (for example `C:\Games\pbr-pc-port`), then double-click **`PBR-Launcher.exe`** (or `Lancer.bat`). Keep the exe next to the `recomp\` and `launcher\` folders: the game code is generated and compiled on your PC from your own disc, so the package contains the recompiler and runtime sources, never the game.
+
+**From source:**
 
 ```powershell
 python launcher\pbr_launcher.pyw

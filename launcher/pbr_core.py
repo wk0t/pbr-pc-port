@@ -16,7 +16,9 @@ import subprocess
 import sys
 import urllib.request
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+# Exécutable PyInstaller : le code est extrait dans un dossier temporaire ; la configuration, les journaux et les images restent dans
+# launcher/ à côté de PBR-Launcher.exe (racine du projet).
+HERE = os.path.join(os.path.dirname(sys.executable), "launcher") if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))
 ROOT = os.environ.get("PBR_ROOT") or (os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(HERE))
 GAME_DIR = os.environ.get("PBR_GAME_DIR") or os.path.join(ROOT, "game")   # disque extrait (sys/ + files/)
 BUILD_DIR = os.path.join(ROOT, "build", "recomp")

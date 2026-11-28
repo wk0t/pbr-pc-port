@@ -102,6 +102,10 @@ int glf_load(void) {
 }
 
 static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    {   /* PBR_MSGLOG=1 : messages de fenêtre hors souris et dessin (diagnostic de l'activation, Alt+Tab) */
+        static int lg = -1; if (lg < 0) lg = getenv("PBR_MSGLOG") != NULL;
+        if (lg && m != WM_MOUSEMOVE && m != WM_SETCURSOR && m != WM_NCHITTEST && m != WM_PAINT && m != WM_TIMER) hle_log("[msg] %04X w=%llX l=%llX fg=%d\n", m, (unsigned long long)w, (unsigned long long)l, GetForegroundWindow() == h);
+    }
     switch (m) {
     case WM_CLOSE: sched_quit(); return 0;
     case WM_SIZE: if (LOWORD(l) > 0 && HIWORD(l) > 0) { win_w = LOWORD(l); win_h = HIWORD(l); } return 0;
@@ -118,9 +122,12 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_MOUSELEAVE: {   /* pointeur hors de la fenêtre : pointeur IR perdu */
         /* Windows envoie aussi WM_MOUSELEAVE quand la fenêtre capture la souris (SetCapture au clic) : le curseur Poké Ball du jeu
          * disparaissait alors à chaque clic tant que la souris ne bougeait pas. On vérifie la position réelle du curseur. */
-        POINT pt; RECT rc;
+        /* Le curseur doit être au-dessus de NOTRE fenêtre, pas seulement dans son rectangle : quand une autre fenêtre la recouvre
+         * (Alt+Tab, plein écran), TrackMouseEvent renvoyait aussitôt WM_MOUSELEAVE, en boucle (des centaines de milliers de messages),
+         * et Windows ne parvenait plus à réactiver le jeu. */
+        POINT pt;
         mouse_tracking = 0;
-        if (GetCursorPos(&pt) && ScreenToClient(h, &pt) && GetClientRect(h, &rc) && PtInRect(&rc, pt)) {
+        if (GetCursorPos(&pt) && WindowFromPoint(pt) == h) {
             TRACKMOUSEEVENT t = { sizeof t, TME_LEAVE, h, 0 };
             if (GetCapture() != h && TrackMouseEvent(&t)) mouse_tracking = 1;   /* sous capture, le suivi reprend au prochain WM_MOUSEMOVE */
             return 0;
