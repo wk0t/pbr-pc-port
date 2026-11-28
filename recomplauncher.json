@@ -1,0 +1,264 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Pokémon Battle Revolution PC Port",
+  "repo": "wk0t/pbr-pc-port",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your own copy of the European release (RPBP01): a disc image (.iso, .rvz, .wia, .gcz, .wbfs) or a folder extracted with Dolphin (sys + files).",
+      "formats": [
+        { "type": "file", "extensions": ["iso", "rvz", "wia", "gcz", "wbfs"] },
+        { "type": "folder" }
+      ],
+      "check": { "ids": ["RPBP01"] }
+    }
+  ],
+  "prepare": {
+    "program": ["PBR-Launcher.exe"],
+    "args": ["--prepare", "--game={input:game}"],
+    "label": "Generating and compiling the game from your disc",
+    "done": ["{install}/build/recomp/pbr_recomp.exe"],
+    "keeps_copy": true
+  },
+  "start": {
+    "program": ["PBR-Launcher.exe"],
+    "args": ["--play"]
+  },
+  "system": {
+    "windows": { "version": "10", "graphics": { "opengl": "3.3" } }
+  },
+  "config": [
+    {
+      "id": "main",
+      "format": "ini",
+      "file": [{ "path": "{install}/pbr-settings.cfg" }],
+      "new": {
+        "scale": "1", "aniso": "0", "upscale": "0", "sharp": "2", "widescreen": "0", "aspect": "0", "fullscreen": "0",
+        "vsync": "0", "limit60": "1", "fps": "0", "volume": "100", "mute": "0", "reverb": "1", "language": "1", "soundmode": "1",
+        "clock": "0", "oscursor": "0", "priority": "0", "bgpause": "0",
+        "bright": "100", "contrast": "100", "satur": "100", "gamma": "100", "pixfilter": "0"
+      }
+    }
+  ],
+  "groups": [{ "id": "Advanced", "advanced": true }],
+  "settings": [
+    {
+      "id": "scale", "label": "Internal resolution", "group": "Graphics",
+      "help": "What the 3D scene is drawn at. 1x is the Wii's own 480p.",
+      "choices": [
+        { "label": "1x (Wii)", "set": { "scale": "1" } },
+        { "label": "2x", "set": { "scale": "2" } },
+        { "label": "3x (1440p)", "set": { "scale": "3" } },
+        { "label": "4x", "set": { "scale": "4" } },
+        { "label": "5x (about 4K)", "set": { "scale": "5" } },
+        { "label": "6x", "set": { "scale": "6" } },
+        { "label": "8x", "set": { "scale": "8" } }
+      ],
+      "defaults": { "scale": "1" }
+    },
+    {
+      "id": "upscale", "label": "Upscaling", "group": "Graphics",
+      "help": "How the picture is enlarged to the window. FSR and NIS sharpen it when the window is bigger than the internal resolution.",
+      "choices": [
+        { "label": "Bilinear (original)", "set": { "upscale": "0" } },
+        { "label": "AMD FSR 1", "set": { "upscale": "1" } },
+        { "label": "NVIDIA NIS", "set": { "upscale": "2" } }
+      ],
+      "defaults": { "upscale": "0" }
+    },
+    {
+      "id": "sharp", "label": "Sharpness", "group": "Graphics",
+      "help": "Strength of the FSR or NIS sharpening (no effect with bilinear).",
+      "choices": [
+        { "label": "Strongest", "set": { "sharp": "0" } },
+        { "label": "Strong", "set": { "sharp": "1" } },
+        { "label": "Medium", "set": { "sharp": "2" } },
+        { "label": "Light", "set": { "sharp": "3" } },
+        { "label": "Lightest", "set": { "sharp": "4" } }
+      ],
+      "defaults": { "sharp": "2" }
+    },
+    {
+      "id": "aniso", "label": "Anisotropic filtering", "group": "Graphics",
+      "help": "Sharper textures seen at an angle.",
+      "choices": [
+        { "label": "Off (original)", "set": { "aniso": "0" } },
+        { "label": "2x", "set": { "aniso": "2" } },
+        { "label": "4x", "set": { "aniso": "4" } },
+        { "label": "8x", "set": { "aniso": "8" } },
+        { "label": "16x", "set": { "aniso": "16" } }
+      ],
+      "defaults": { "aniso": "0" }
+    },
+    {
+      "id": "widescreen", "label": "Widescreen", "group": "Display",
+      "help": "The game's own 16:9 mode, as on a Wii set to 16:9.",
+      "choices": [
+        { "label": "4:3 (original)", "set": { "widescreen": "0" } },
+        { "label": "16:9", "set": { "widescreen": "1" } }
+      ],
+      "defaults": { "widescreen": "0" }
+    },
+    {
+      "id": "aspect", "label": "Picture shape", "group": "Display",
+      "help": "Keep the shape with black bars, stretch it to the window, or use exact pixel multiples.",
+      "choices": [
+        { "label": "Keep (black bars)", "set": { "aspect": "0" } },
+        { "label": "Stretch", "set": { "aspect": "1" } },
+        { "label": "Integer pixels", "set": { "aspect": "2" } }
+      ],
+      "defaults": { "aspect": "0" }
+    },
+    {
+      "id": "fullscreen", "label": "Fullscreen", "group": "Display",
+      "help": "Borderless fullscreen. F11 or Alt+Enter switches in game.",
+      "choices": [
+        { "label": "Off", "set": { "fullscreen": "0" } },
+        { "label": "On", "set": { "fullscreen": "1" } }
+      ],
+      "defaults": { "fullscreen": "0" }
+    },
+    {
+      "id": "vsync", "label": "V-Sync", "group": "Display",
+      "help": "Removes tearing.",
+      "choices": [
+        { "label": "Off", "set": { "vsync": "0" } },
+        { "label": "On", "set": { "vsync": "1" } }
+      ],
+      "defaults": { "vsync": "0" }
+    },
+    {
+      "id": "limit60", "label": "Frame rate", "group": "Display",
+      "help": "The game runs its logic at 60 Hz. Unlimited makes the whole game run faster, not smoother.",
+      "choices": [
+        { "label": "60 fps (original)", "set": { "limit60": "1" } },
+        { "label": "Unlimited (game runs fast)", "set": { "limit60": "0" } }
+      ],
+      "defaults": { "limit60": "1" }
+    },
+    {
+      "id": "fps", "label": "Frame counter", "group": "Display",
+      "choices": [
+        { "label": "Hidden", "set": { "fps": "0" } },
+        { "label": "Shown", "set": { "fps": "1" } }
+      ],
+      "defaults": { "fps": "0" }
+    },
+    {
+      "id": "bright", "label": "Brightness", "group": "Picture",
+      "slider": { "key": "bright", "min": 50, "max": 150, "step": 5, "format": "%.0f" },
+      "defaults": { "bright": "100" }
+    },
+    {
+      "id": "contrast", "label": "Contrast", "group": "Picture",
+      "slider": { "key": "contrast", "min": 50, "max": 150, "step": 5, "format": "%.0f" },
+      "defaults": { "contrast": "100" }
+    },
+    {
+      "id": "satur", "label": "Saturation", "group": "Picture",
+      "slider": { "key": "satur", "min": 0, "max": 200, "step": 5, "format": "%.0f" },
+      "defaults": { "satur": "100" }
+    },
+    {
+      "id": "gamma", "label": "Gamma", "group": "Picture",
+      "slider": { "key": "gamma", "min": 50, "max": 200, "step": 5, "format": "%.0f" },
+      "defaults": { "gamma": "100" }
+    },
+    {
+      "id": "pixfilter", "label": "Scaling filter", "group": "Picture",
+      "help": "Sharp shows the internal pixels without smoothing; best with integer pixels.",
+      "choices": [
+        { "label": "Smooth", "set": { "pixfilter": "0" } },
+        { "label": "Sharp", "set": { "pixfilter": "1" } }
+      ],
+      "defaults": { "pixfilter": "0" }
+    },
+    {
+      "id": "volume", "label": "Volume", "group": "Sound",
+      "slider": { "key": "volume", "min": 0, "max": 100, "step": 5, "format": "%.0f" },
+      "defaults": { "volume": "100" }
+    },
+    {
+      "id": "reverb", "label": "Reverb", "group": "Sound",
+      "help": "The game's own reverb effect.",
+      "choices": [
+        { "label": "On (original)", "set": { "reverb": "1" } },
+        { "label": "Off", "set": { "reverb": "0" } }
+      ],
+      "defaults": { "reverb": "1" }
+    },
+    {
+      "id": "language", "label": "Console language", "group": "Wii console",
+      "help": "The Wii system language the game reads. A save only loads in the language it was made in.",
+      "choices": [
+        { "label": "English", "set": { "language": "1" } },
+        { "label": "German", "set": { "language": "2" } },
+        { "label": "French", "set": { "language": "3" } },
+        { "label": "Spanish", "set": { "language": "4" } },
+        { "label": "Italian", "set": { "language": "5" } },
+        { "label": "Dutch", "set": { "language": "6" } }
+      ],
+      "defaults": { "language": "3" }
+    },
+    {
+      "id": "soundmode", "label": "Console sound", "group": "Wii console",
+      "choices": [
+        { "label": "Mono", "set": { "soundmode": "0" } },
+        { "label": "Stereo", "set": { "soundmode": "1" } },
+        { "label": "Surround", "set": { "soundmode": "2" } }
+      ],
+      "defaults": { "soundmode": "1" }
+    },
+    {
+      "id": "bgpause", "label": "Pause in background", "group": "Advanced",
+      "help": "Pauses the game when its window is not in front.",
+      "choices": [
+        { "label": "Off", "set": { "bgpause": "0" } },
+        { "label": "On", "set": { "bgpause": "1" } }
+      ],
+      "defaults": { "bgpause": "0" }
+    },
+    {
+      "id": "priority", "label": "High priority", "group": "Advanced",
+      "help": "Fewer hitches when other programs run.",
+      "choices": [
+        { "label": "Off", "set": { "priority": "0" } },
+        { "label": "On", "set": { "priority": "1" } }
+      ],
+      "defaults": { "priority": "0" }
+    },
+    {
+      "id": "oscursor", "label": "Windows cursor", "group": "Advanced",
+      "help": "Shows the Windows cursor over the game's own Poké Ball pointer.",
+      "choices": [
+        { "label": "Hidden", "set": { "oscursor": "0" } },
+        { "label": "Shown", "set": { "oscursor": "1" } }
+      ],
+      "defaults": { "oscursor": "0" }
+    }
+  ],
+  "looks": {
+    "graphics": "opengl",
+    "lines": 480,
+    "allowed": false,
+    "reason": "The game is started by PBR-Launcher.exe and draws with OpenGL; it has its own FSR, NIS and picture settings."
+  },
+  "saves": ["{install}/build/recomp/nand", "{install}/pbr-settings.cfg"],
+  "folders": {
+    "saves": [{ "path": "{install}/build/recomp/nand" }],
+    "logs": [{ "path": "{install}/launcher" }],
+    "mods": [{ "path": "{install}/mods/textures" }],
+    "game": [{ "path": "{install}/game" }]
+  },
+  "actions": [
+    { "id": "saves", "label": "Saves", "help": "Your Wii save (GeniusPbr).", "open": "saves" },
+    { "id": "mods", "label": "Texture packs", "help": "Put Dolphin-style texture packs (tex1_*.png) here.", "open": "mods" },
+    { "id": "logs", "label": "Logs", "help": "pbr-recomp.log and the logs of the two previous runs.", "open": "logs" }
+  ],
+  "exit_codes": {
+    "1": "The game could not be prepared or started. Open the log (Logs button) for the reason.",
+    "2": "The game's program (main.dol) is missing. Set the game up again with your disc.",
+    "3": "OpenGL 3.3 is unavailable: install your graphics driver and plug the screen into that card."
+  }
+}

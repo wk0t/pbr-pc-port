@@ -1,5 +1,7 @@
 # Pokémon Battle Revolution — native PC port (static recompilation)
 
+<a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+
 A native Windows port of **Pokémon Battle Revolution** (Wii, European release RPBP01) built by **static recompilation**: the game's PowerPC program (`main.dol`) is translated to C on *your* machine and compiled against a native runtime that replaces the Wii SDK (threads and scheduling, GX graphics on OpenGL 3.3, AX audio, Wii Remote input, NAND saves, system settings). No emulator is involved.
 
 > **No game content is included in this repository.** You need your own copy of the game (a disc image you dumped yourself). The launcher extracts it, generates the C code and builds the executable locally. Never redistribute the generated code, the executables or anything extracted from the disc.
@@ -12,7 +14,9 @@ A native Windows port of **Pokémon Battle Revolution** (Wii, European release R
 - Wii system settings: console language (saves are only accepted in the language they were created with), sound mode (mono / stereo / surround), console date and time (PC clock or a fixed date).
 - Input: mouse as the Wii Remote pointer (Poké Ball cursor), keyboard, up to four XInput gamepads (players 1–4).
 - In-game settings menu (F1) with live changes, shared with the launcher (`pbr-settings.cfg`).
-- Launcher (Windows GUI): picks your disc image (ISO, RVZ, WIA, GCZ, WBFS or an already extracted folder), prepares everything, then plays.
+- Image settings: brightness, contrast, saturation, gamma and sharp (nearest) scaling.
+- Mods: replacement textures named like Dolphin texture packs (`mods/textures/`), and texture extraction to build your own pack.
+- Launcher (Windows GUI, `PBR-Launcher.exe` in the release, no Python needed): picks your disc image (ISO, RVZ, WIA, GCZ, WBFS or an already extracted folder), prepares everything, then plays.
 
 Not available: Nintendo Wi-Fi Connection (servers shut down; a local PC-to-PC replacement is being investigated), Nintendo DS connectivity (requires the DS wireless hardware; importing from a DS save file is being investigated). See `docs/STATUS.md`.
 
@@ -28,7 +32,9 @@ The launcher and the in-game menu are currently in French; the steps below give 
 
 ## Quick start
 
-**Release package (recommended):** download `pbr-pc-port-<version>-windows.zip` from the [Releases](https://github.com/wk0t/pbr-pc-port/releases) page, extract it anywhere (for example `C:\Games\pbr-pc-port`), then double-click **`PBR-Launcher.exe`** (or `Lancer.bat`). Keep the exe next to the `recomp\` and `launcher\` folders: the game code is generated and compiled on your PC from your own disc, so the package contains the recompiler and runtime sources, never the game.
+**Release package (recommended):** download `pbr-pc-port-<version>-Windows-x64.zip` from the [Releases](https://github.com/wk0t/pbr-pc-port/releases) page, extract it anywhere (for example `C:\Games\pbr-pc-port`), then double-click **`PBR-Launcher.exe`** (or `Lancer.bat`). Keep the exe next to the `recomp\` and `launcher\` folders: the game code is generated and compiled on your PC from your own disc, so the package contains the recompiler and runtime sources, never the game.
+
+**With [RecompLauncher](https://github.com/elripalda/RecompLauncher):** the release carries a `recomplauncher.json`. Pick your disc on the setup screen; the launcher runs `PBR-Launcher.exe --prepare` (extraction, C generation and compilation, with progress) and Play runs `PBR-Launcher.exe --play`. The settings (resolution, upscaling, widescreen, picture, sound, console language) show on the game's page, saves are backed up, and a new release is rebuilt automatically. A `.iso` needs your Wii common key in `launcher\common-key.txt`, and `.rvz`/`.wia`/`.gcz` need DolphinTool; an extracted folder needs neither.
 
 **From source:**
 
@@ -62,7 +68,7 @@ Manual build without the launcher: see [`recomp/BUILDING.md`](recomp/BUILDING.md
 
 ## Settings (`pbr-settings.cfg`)
 
-Shared by the launcher and the in-game menu. Main keys: `scale` (1–8), `aniso` (0/2/4/8/16), `upscale` (0 bilinear, 1 FSR 1, 2 NIS), `sharp` (0 strongest – 4 weakest), `widescreen`, `aspect` (0 keep, 1 stretch, 2 integer), `vsync`, `limit60`, `fullscreen`, `fps`, `volume`, `mute`, `reverb`, `language` (1 English, 2 German, 3 French, 4 Spanish, 5 Italian, 6 Dutch), `soundmode` (0 mono, 1 stereo, 2 surround), `clock` (0 = PC clock, or `YYYYMMDDHHMM`), `oscursor`, `priority`, `bgpause`.
+Shared by the launcher and the in-game menu. Main keys: `scale` (1–8), `aniso` (0/2/4/8/16), `upscale` (0 bilinear, 1 FSR 1, 2 NIS), `sharp` (0 strongest – 4 weakest), `widescreen`, `aspect` (0 keep, 1 stretch, 2 integer), `vsync`, `limit60`, `fullscreen`, `fps`, `volume`, `mute`, `reverb`, `language` (1 English, 2 German, 3 French, 4 Spanish, 5 Italian, 6 Dutch), `soundmode` (0 mono, 1 stereo, 2 surround), `clock` (0 = PC clock, or `YYYYMMDDHHMM`), `oscursor`, `priority`, `bgpause`, `bright` / `contrast` / `gamma` (50–150/150/200 %, 100 = original), `satur` (0–200 %), `pixfilter` (1 = sharp scaling).
 
 Executable options override them for one run: `--scale N`, `--aniso N`, `--upscale N`, `--sharp N`, `--wide`, `--fullscreen`, `--window W H`, `--lang N`, `--soundmode N`, `--clock YYYYMMDDHHMM`, `--uncapped`, `--mute`.
 
@@ -82,6 +88,12 @@ The game log is `launcher/pbr-recomp.log` (previous runs: `pbr-recomp.1.log`, `p
 
 - Launcher: `python -m unittest launcher.test_core launcher.test_wiidisc`
 - Deterministic regression (requires your disc and the local reference thumbnails, which are not published): `python recomp/tools/regress.py` and `--wide`.
+
+## Documentation
+
+- [`docs/GUIDE.md`](docs/GUIDE.md): complete player guide (every option, controls, saves, mods, troubleshooting); French: [`docs/GUIDE-FR.md`](docs/GUIDE-FR.md).
+- [`docs/TECHNICAL.md`](docs/TECHNICAL.md): architecture, renderer, timing, debugging switches, roadmap.
+- [`docs/STATUS.md`](docs/STATUS.md): what works, known issues, what is not available.
 
 ## How it works
 

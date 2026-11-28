@@ -11,12 +11,13 @@ Verified on Windows 11 with an RTX 3060 Laptop GPU (development machine). No min
 
 ## Known issues
 
-- Lucas and Dawn's Battle Pass portraits are framed on the legs (their skeleton is not animated when the portrait is rendered; other trainers are correct).
+- Lucas and Dawn on a Battle Pass are framed on the legs. These models can only be put on a pass by cheating (they are not among the six selectable trainer styles), and the game has no portrait pose for them; every regular trainer is framed correctly (all 9 pages checked with a 100 % save). Not treated as a port bug.
 - Fixed (28 Nov 2026): the floating 3D HP gauge under a Pokémon that is hit now appears with its name, as in the original game (depth clamping like GX hardware; 8-bit EFB copy formats mapped to I8/IA8 textures).
+- Fixed (28 Nov 2026): after Alt+Tab or switching windows the game could not be brought back (a WM_MOUSELEAVE message storm when another window covered the game). Verified in fullscreen and windowed mode.
+- Frame rate above 60 fps: not available. The game advances one logic step per 60 Hz retrace; unlocking the frame rate speeds the whole game up. A faithful solution needs interpolated in-between frames (see `TECHNICAL.md`, roadmap).
 - First appearance of a visual effect may still stutter once while its shader is compiled (cached afterwards).
 
 ## Not available
 
 - Nintendo Wi-Fi Connection: the official servers are closed. Plan: replace the DWC calls with a local PC-to-PC discovery and transport layer.
 - Nintendo DS connectivity (Pokémon import, DS Battle Mode): needs the DS wireless link. Plan: import from a DS save file supplied by the player.
-- Fixed (28 Nov 2026): after Alt+Tab or switching windows the game could not be brought back (a WM_MOUSELEAVE message storm when another window covered the game). Verified in fullscreen and windowed mode.

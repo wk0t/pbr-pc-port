@@ -28,7 +28,21 @@
 
 ## Debugging switches (environment variables)
 
-`PBR_GXAUDIT=1` (GX features used), `PBR_DRAWTRACE=frame` + `PBR_TRACECAP=n` (every draw of a frame), `PBR_TEXTRACE=addr`, `PBR_TEXDUMP=dir` (+ `PBR_TEXDUMPADDR=addr`), `PBR_COPYLOG=1`, `PBR_COPYDUMP=dir[:width]` + `PBR_COPYFROM=frame` (EFB copies), `PBR_XFBDUMP=dir`, `PBR_SEQLOG=1`, `PBR_PTRLOG=1` (pointer), `PBR_NOBATCH=1`, `PBR_TEVFLOAT=1`, `PBR_NOSHADERCACHE=1`, `PBR_GXTHREAD=0`, `--hostprof file` (host sampling profiler).
+`PBR_GXAUDIT=1` (GX features used), `PBR_DRAWTRACE=frame` + `PBR_TRACECAP=n` (every draw of a frame, texture units 0 and 1), `PBR_DRAWTRACE_READ=n` (trace the frame being drawn when the game reaches its n-th controller read, a stable marker in `--auto` scenarios), `PBR_PIXPROBE=texaddr` (EFB colour and depth at the centre of each draw using that texture, before and after: finds draws that are emitted but invisible), `PBR_MSGLOG=1` (window messages: focus and Alt+Tab problems), `PBR_DUMPMEM=prefix` with `--shot` (MEM1/MEM2 dump), `PBR_TEXDUMP_PNG=dir` (every distinct texture as a Dolphin-named PNG), `PBR_MODS=dir` / `PBR_NOMODS=1` (texture replacement folder), `PBR_TEXTRACE=addr`, `PBR_TEXDUMP=dir` (+ `PBR_TEXDUMPADDR=addr`), `PBR_COPYLOG=1`, `PBR_COPYDUMP=dir[:width]` + `PBR_COPYFROM=frame` (EFB copies), `PBR_XFBDUMP=dir`, `PBR_SEQLOG=1`, `PBR_PTRLOG=1` (pointer), `PBR_NOBATCH=1`, `PBR_TEVFLOAT=1`, `PBR_NOSHADERCACHE=1`, `PBR_GXTHREAD=0`, `--hostprof file` (host sampling profiler).
+
+## Renderer notes (lessons)
+
+- **Depth clamping.** GX saturates depth instead of clipping at the far plane. The game clears depth with a quad placed exactly on the far plane before the floating 3D HP gauge; without `GL_DEPTH_CLAMP` OpenGL clipped it (z/w = 1.0000001) and the gauge failed the depth test.
+- **EFB copy formats are not texture formats.** Copy codes A8/R8/G8/B8 (7–10) are read back as I8 textures, RG8/GB8 (11–12) as IA8 (first channel in alpha). Codes 9 and 11 are depth copies only when the EFB pixel format is Z24 (as in Dolphin).
+- **Wii physical addresses** keep the MEM2 bit (mask `0x1FFFFFFF`) for vertex arrays and display lists.
+- **Mods.** `recomp/runtime/mods.c`: XXH64 (checked against the reference vectors) over the texture data and, for paletted formats, over the palette range actually used, as in Dolphin's naming; PNG through Windows WIC (no third-party library).
+
+## Roadmap
+
+1. **Above 60 fps (frame interpolation).** Keep the game at 60 Hz and render extra frames between two game frames by interpolating the position and projection matrices of matching draws (same display list, same vertex data), as RT64 does for N64 recompilations; fall back to the real frame when draws do not match. Needs a per-frame draw record, a matching pass and a second render of the scene per in-between frame.
+2. **Frame pacing with vertical sync.** Drive the game's 60 Hz retrace from the display's vertical blank when the monitor runs at 60 Hz, instead of an independent timer, to avoid an occasional repeated frame.
+3. **Online play.** Answer the NCD network-status requests, then replace the Nintendo Wi-Fi Connection (DWC) calls with local PC-to-PC discovery (UDP broadcast) and transport.
+4. **DS link.** Replace the wireless DS program (`child0.srl`) with an importer that reads a DS save supplied by the player.
 
 ## Known limits
 
