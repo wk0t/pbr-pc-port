@@ -69,7 +69,21 @@ def build_exe(gcc):
         lib = os.path.join(PY, "python313.lib")
     if not os.path.isfile(lib):
         sys.exit("python313.lib introuvable dans " + PY)
-    icon = os.path.join(HERE, "assets", "pbr.ico")
+    # Icône de l'exe : version PETITE (32/48) générée depuis l'icône du jeu. Une grosse icône multi-tailles
+    # dans .rsrc (PNG compressé, >100 Ko) fait surgir les heuristiques antivirus (Gen:Variant.Barys /
+    # Win64/GenKryptik sur VirusTotal) — testé : grosse icône = 3/13 sur Jotti, petite icône = 0/13.
+    icon = ""
+    try:
+        from PIL import Image
+        src = os.path.join(HERE, "assets", "icon.png")
+        if not os.path.isfile(src):
+            src = os.path.join(HERE, "assets", "pbr.ico")
+        if os.path.isfile(src):
+            small = os.path.join(WORK, "small.ico")
+            Image.open(src).convert("RGBA").save(small, sizes=[(32, 32), (48, 48)])
+            icon = small
+    except Exception:
+        icon = ""
     rc = os.path.join(WORK, "version.rc")
     with open(rc, "w") as f:
         f.write(
@@ -88,7 +102,7 @@ def build_exe(gcc):
             "  BLOCK \"VarFileInfo\" BEGIN\n    VALUE \"Translation\", 0x409, 0x4b0\n  END\n"
             "END\n" % (",".join(VERSION.split(".") + ["0"] * (4 - len(VERSION.split(".")))),
                        ",".join(VERSION.split(".") + ["0"] * (4 - len(VERSION.split(".")))), VERSION, VERSION))
-        if os.path.isfile(icon):
+        if icon:
             f.write('1 ICON "%s"\n' % icon.replace("\\", "\\\\"))
     windres = os.path.join(os.path.dirname(gcc), "windres.exe")
     res = os.path.join(WORK, "version.res")
