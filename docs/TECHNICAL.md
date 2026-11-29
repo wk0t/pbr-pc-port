@@ -19,7 +19,7 @@
 | `gx.c`, `gp_thread.c` | GX command FIFO parser, optional dedicated GPU thread |
 | `gx_render.c` | GX → OpenGL 3.3: vertex transform and lighting on the CPU (bit-exact decoder), TEV combiner generated as GLSL (integer model), textures and TLUT decoding with a hashed cache invalidated like the hardware (`GXInvalidateTexAll`), EFB copies (lazy write-back with guard pages), fog, indirect textures, FSR 1 / NIS presentation, persistent shader binary cache |
 | `ax_mixer.c`, `ax_aux.c`, `hle_audio.c`, `audio_out.c` | the game's AX library runs as is; the DSP command list is interpreted on the host (ADPCM, mixing, aux buses / reverb), output through waveOut |
-| `hle_input.c` | KPAD/WPAD: mouse pointer, keyboard, XInput |
+| `hle_input.c` | KPAD/WPAD: mouse pointer, keyboard, gamepads (XInput + DirectInput fallback), remappable mapping `pbr-padmap.cfg`, `--padlist` |
 | `hle_nand.c` | NAND file API on a host folder (`build/recomp/nand`) |
 | `hle_misc.c` | system configuration (SC: language, sound mode, aspect ratio), IOS stubs |
 | `menu.c`, `platform.c` | in-game settings menu, window, presentation, screenshots |

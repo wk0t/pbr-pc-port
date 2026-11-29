@@ -91,7 +91,7 @@ F1 (ou Back + Start à la manette) ouvre un menu sur le jeu en pause, organisé 
 
 ## 7. Commandes
 
-| Action | Souris / clavier | Manette (XInput) |
+| Action | Souris / clavier | Manette (toute manette Windows ; mapping dans `pbr-padmap.cfg`, onglet Manettes du lanceur) |
 | --- | --- | --- |
 | Pointeur (Wiimote) | souris | stick droit |
 | A | clic gauche, Entrée, Espace | A, gâchette droite |

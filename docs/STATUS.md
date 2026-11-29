@@ -7,7 +7,7 @@ Verified on Windows 11 with an RTX 3060 Laptop GPU (development machine). No min
 - Boot, title, file select (saves are language-locked: set the console language accordingly), Pokétopia menus, Battle Passes (custom, rental, friend), Storage, Profile and records, Shop, Colosseums, single battles from start to finish (deterministic test scenario plays a full battle to the victory screen), saving and loading.
 - Graphics: all GX features used by the game (fog, indirect textures, emboss, TEV compare modes, depth copies, EFB copies with format conversion, lines and points, mipmaps), 4:3 and native 16:9.
 - Audio with the game's reverb, 60 fps in battle on the development machine.
-- Mouse pointer, keyboard, XInput pads (real multi-pad play not yet verified on hardware).
+- Mouse pointer, keyboard, and gamepads 1-4 = players 1-4: any controller recognized by Windows (XInput, or DirectInput: PlayStation, Switch Pro, older pads), with a remappable button mapping (`pbr-padmap.cfg`, edited in the launcher's Gamepad tab; `--padlist` lists connected pads). Real pad play not yet verified on hardware.
 
 ## Known issues
 

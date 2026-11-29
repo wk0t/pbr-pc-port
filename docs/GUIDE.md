@@ -91,7 +91,7 @@ F1 (or Back + Start on a gamepad) opens a menu over the paused game, grouped in 
 
 ## 7. Controls
 
-| Action | Mouse / keyboard | Gamepad (XInput) |
+| Action | Mouse / keyboard | Gamepad (any Windows controller; mapping in `pbr-padmap.cfg`) |
 | --- | --- | --- |
 | Pointer (Wii Remote) | mouse | right stick |
 | A | left click, Enter, Space | A, right trigger |
