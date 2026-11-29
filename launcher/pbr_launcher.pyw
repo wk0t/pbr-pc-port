@@ -58,7 +58,8 @@ ASPECTS = [("Format conservé (4:3 ou 16:9, bandes noires)", 0), ("Étiré à la
 CONTROLS = (
     "Souris : pointeur de la Wiimote (curseur Poké Ball) ; clic gauche = A ; clic droit ou clic molette = B ; molette = haut / bas.\n"
     "Clavier : Entrée ou Espace = A ; Retour arrière ou X = B ; flèches ou ZQSD = croix ; 1 / 2 ; + / - (ou P / M) ; Échap ou Tab = HOME.\n"
-    "Manettes XInput 1 à 4 = joueurs 1 à 4 (stick gauche = croix, stick droit = pointeur, A / B / X / Y, Start = +, Back = -).\n"
+    "Manettes 1 à 4 = joueurs 1 à 4 : toute manette reconnue par Windows (XInput Xbox, ou DirectInput : PS, Switch Pro, etc.).\n"
+    "Stick droit = pointeur de la Wiimote. Mapping des boutons personnalisable : onglet Manettes (pbr-padmap.cfg).\n"
     "F1 (ou Back + Start) : menu des réglages en jeu, appliqués immédiatement. F11 ou Alt+Entrée : plein écran.\n"
     "Les captures du menu (« Capture d'écran ») sont enregistrées dans le dossier du jeu (capture-0001.bmp...).")
 
@@ -211,6 +212,11 @@ class App(tk.Tk if tk else object):
 
         nb = ttk.Notebook(self)
         nb.pack(fill="both", expand=True, padx=18, pady=(8, 0))
+        _tab0 = os.environ.get("PBR_TAB")   # présélection d'un onglet (tests d'interface)
+        if _tab0:
+            for _w in nb.winfo_children():
+                pass
+            self.after(200, lambda: [nb.select(_t) for _t in nb.tabs() if nb.tab(_t, "text") == _tab0])
 
         # --- Jeu
         t = self._tab(nb, "Jeu")
@@ -263,6 +269,14 @@ class App(tk.Tk if tk else object):
         self.var_vsync = self._check(d, 5, "Synchronisation verticale (supprime les déchirures d'image)", self.st.get("vsync", 0))
         self.var_lim = self._check(d, 6, "Limiter à 60 images/s (le jeu est calé sur 60 Hz)", self.st["limit60"])
         self.var_fps = self._check(d, 7, "Afficher le compteur d'images", self.st["fps"])
+        pb = ttk.Frame(d, style="Card.TFrame")
+        pb.grid(row=8, column=0, columnspan=4, sticky="w", pady=(10, 0))
+        ttk.Label(pb, text="Préréglages :", style="Card.TLabel").pack(side="left", padx=(0, 8))
+        ttk.Button(pb, text="Performance (petites configs)", command=lambda: self._preset("perf")).pack(side="left", padx=4)
+        ttk.Button(pb, text="Équilibré", command=lambda: self._preset("equil")).pack(side="left", padx=4)
+        ttk.Button(pb, text="Qualité max", command=lambda: self._preset("max")).pack(side="left", padx=4)
+        ttk.Label(d, text="« Performance » : rendu natif 1x, sans FSR/NIS ni anisotropie, réverbération off — pour les plus petites configurations.",
+                  style="Muted.TLabel", wraplength=780, justify="left").grid(row=9, column=0, columnspan=4, sticky="w", pady=(6, 0))
 
         # --- Image
         t = self._tab(nb, "Image", scroll=True)
@@ -310,6 +324,33 @@ class App(tk.Tk if tk else object):
         c = self._card(t, "Commandes")
         ttk.Label(c, text=CONTROLS, style="Card.TLabel", wraplength=800, justify="left").grid(row=1, column=0, columnspan=4, sticky="w")
         self.var_oscur = self._check(c, 2, "Afficher aussi le curseur Windows au-dessus du jeu", self.st.get("oscursor", 0))
+
+        # --- Manettes
+        t = self._tab(nb, "Manettes", scroll=True)
+        m = self._card(t, "Manettes et mapping des boutons")
+        ttk.Label(m, text="Manette à régler", style="Card.TLabel").grid(row=1, column=0, sticky="w", pady=3)
+        self.var_pad = tk.StringVar(value="Manette 1 (joueur 1)")
+        ttk.Combobox(m, textvariable=self.var_pad, state="readonly", width=22,
+                     values=["Manette %d (joueur %d)" % (i + 1, i + 1) for i in range(4)]).grid(row=1, column=1, sticky="w", padx=8)
+        self.var_pad.trace_add("write", lambda *a: self._pad_show())
+        bar = ttk.Frame(m, style="Card.TFrame")
+        bar.grid(row=2, column=0, columnspan=4, sticky="w", pady=(8, 4))
+        ttk.Button(bar, text="Détecter les manettes branchées", command=self._pad_detect).pack(side="left")
+        ttk.Button(bar, text="Enregistrer le mapping", command=self._pad_save).pack(side="left", padx=8)
+        ttk.Button(bar, text="Mapping par défaut (XInput)", command=self._pad_default).pack(side="left", padx=8)
+        ttk.Button(bar, text="Ouvrir pbr-padmap.cfg", command=self._pad_open).pack(side="left", padx=8)
+        self.pad_vars = {}
+        for row, act in enumerate(core.PAD_ACTIONS, start=3):
+            ttk.Label(m, text=core.PAD_ACTION_LABELS[act], style="Card.TLabel").grid(row=row, column=0, sticky="w", pady=1)
+            var = tk.StringVar()
+            cb = ttk.Combobox(m, textvariable=var, state="readonly", width=34)
+            cb.grid(row=row, column=1, columnspan=2, sticky="w", padx=8, pady=1)
+            self.pad_vars[act] = (var, cb)
+        ttk.Label(m, text="Chaque action de la manette (A, B, 1, 2, +, -, HOME, croix) peut venir d'un bouton, d'une direction de croix (POV),\n"
+                          "d'un axe de stick (ex. croix haut = Axe Y -) ou d'une gâchette. Plusieurs sources possibles dans le fichier (« + »).\n"
+                          "Le stick droit reste le pointeur de la Wiimote. Le mapping est rechargé par le jeu si le fichier change.",
+                  style="Muted.TLabel", wraplength=780, justify="left").grid(row=14, column=0, columnspan=4, sticky="w", pady=(8, 0))
+        self._pad_show()
 
         # --- Sauvegardes
         t = self._tab(nb, "Sauvegardes", scroll=True)
@@ -374,6 +415,84 @@ class App(tk.Tk if tk else object):
                             "Aucun contenu du jeu n'est distribué : le code C est généré et compilé sur votre machine à partir de VOTRE image du disque.\n"
                             "Dépôt public : github.com/wk0t/pbr-pc-port (recompilateur, runtime, lanceur, documentation). Le lanceur embarque CPython (voir runtime\\PYTHON-LICENSE.txt)."),
                   style="Card.TLabel", wraplength=780, justify="left").grid(row=1, column=0, columnspan=4, sticky="w")
+
+    def _pad_src_label(self, srcs):
+        lab = {src: name for name, src in core.PAD_SOURCES}
+        parts = [lab.get(x, x) for x in srcs]
+        if parts == ["none"]:
+            return "Aucun"
+        return " + ".join(parts)
+
+    def _pad_label_src(self, label):
+        for name, src in core.PAD_SOURCES:
+            if name == label:
+                return [src]
+        out = []
+        for part in label.split(" + "):
+            part = part.strip()
+            for name, src in core.PAD_SOURCES:
+                if name == part:
+                    out.append(src)
+                    break
+            else:
+                out.append(part)
+        return out or ["none"]
+
+    def _pad_show(self):
+        pad = int(self.var_pad.get().split()[1]) - 1
+        eff = core.padmap_effective(core.load_padmap())[pad]
+        for act, (var, cb) in self.pad_vars.items():
+            cur = self._pad_src_label(eff[act])
+            values = [name for name, _ in core.PAD_SOURCES]
+            if cur not in values:
+                values.append(cur)
+            cb.configure(values=values)
+            var.set(cur)
+
+    def _pad_save(self):
+        pad = int(self.var_pad.get().split()[1]) - 1
+        pm = core.load_padmap()
+        pm.setdefault(pad, {})
+        for act, (var, cb) in self.pad_vars.items():
+            pm[pad][act] = self._pad_label_src(var.get())
+        core.save_padmap(pm)
+        self._logline("Mapping manette %d enregistré dans pbr-padmap.cfg." % (pad + 1))
+
+    def _pad_default(self):
+        pad = int(self.var_pad.get().split()[1]) - 1
+        pm = core.load_padmap()
+        pm[pad] = {act: list(core.PAD_DEFAULTS[act]) for act in core.PAD_ACTIONS}
+        core.save_padmap(pm)
+        self._pad_show()
+        self._logline("Mapping par défaut (XInput) enregistré pour la manette %d." % (pad + 1))
+
+    def _pad_detect(self):
+        self._logline("Détection des manettes (--padlist) ...")
+        def work():
+            out = core.list_pads()
+            for line in out.strip().splitlines():
+                self._logline("  " + line)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _pad_open(self):
+        if not os.path.isfile(core.PADMAP):
+            core.save_padmap({0: {act: list(core.PAD_DEFAULTS[act]) for act in core.PAD_ACTIONS}})
+        os.startfile(core.PADMAP)
+
+    def _preset(self, which):
+        if which == "perf":
+            vals = dict(scale=1, aniso=0, up=0, sharp=2, lim=1, vsync=0, rev=0, fps=1)
+        elif which == "equil":
+            vals = dict(scale=2, aniso=4, up=1, sharp=2, lim=1, vsync=1, rev=1, fps=0)
+        else:
+            vals = dict(scale=4, aniso=16, up=1, sharp=1, lim=1, vsync=1, rev=1, fps=0)
+        self.var_scale.set(next(n for n, v in SCALES if v == vals["scale"]))
+        self.var_aniso.set(next(n for n, v in ANISO if v == vals["aniso"]))
+        self.var_up.set(next(n for n, v in UPSCALE if v == vals["up"]))
+        self.var_sharp.set(next(n for n, v in SHARP if v == vals["sharp"]))
+        self.var_lim.set(bool(vals["lim"])); self.var_vsync.set(bool(vals["vsync"]))
+        self.var_rev.set(bool(vals["rev"])); self.var_fps.set(bool(vals["fps"]))
+        self._logline("Préréglage « %s » appliqué (enregistré au lancement)." % which)
 
     def _open_mods(self):
         d = os.path.join(core.ROOT, "mods", "textures")
@@ -594,6 +713,7 @@ class App(tk.Tk if tk else object):
 
     def _play(self):
         self._collect()
+        self._pad_save()
         core.save_config(self.cfg)
         core.save_settings(self.st)
         try:

@@ -41,6 +41,24 @@ class Tests(unittest.TestCase):
             with open(core.SETTINGS, encoding="utf8") as f:
                 self.assertIn("scale=3", f.read())   # même format que menu.c
 
+    def test_padmap_roundtrip(self):
+        path = os.path.join(self.t, "pbr-padmap.cfg")
+        with mock.patch.object(core, "PADMAP", path):
+            self.assertEqual(core.load_padmap(), {})
+            eff = core.padmap_effective(core.load_padmap())
+            self.assertEqual(eff[0]["A"], ["btn12", "rt"])   # défaut XInput
+            self.assertEqual(eff[3]["UP"], ["pov0"])
+            core.save_padmap({0: {"A": ["btn2"], "UP": ["axis1-", "pov0"]}, 2: {"PLUS": ["btn4"]}})
+            pm = core.load_padmap()
+            self.assertEqual(pm[0]["A"], ["btn2"])
+            self.assertEqual(pm[0]["UP"], ["axis1-", "pov0"])
+            self.assertEqual(pm[2]["PLUS"], ["btn4"])
+            eff = core.padmap_effective(pm)
+            self.assertEqual(eff[0]["B"], ["btn13", "lt"])    # action non définie = défaut
+            txt = open(path, encoding="utf8").read()
+            self.assertIn("pad0.A = btn2", txt)
+            self.assertIn("pad0.UP = axis1-+pov0", txt)
+
     def test_console_settings_roundtrip(self):
         path = os.path.join(self.t, "pbr-settings.cfg")
         with mock.patch.object(core, "SETTINGS", path):

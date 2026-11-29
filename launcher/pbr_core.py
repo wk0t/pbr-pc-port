@@ -24,6 +24,22 @@ GAME_DIR = os.environ.get("PBR_GAME_DIR") or os.path.join(ROOT, "game")   # disq
 BUILD_DIR = os.path.join(ROOT, "build", "recomp")
 CONFIG = os.path.join(HERE, "config.json")                              # réglages du lanceur (chemins d'outils, image)
 SETTINGS = os.path.join(ROOT, "pbr-settings.cfg")                       # réglages du jeu, partagés avec le menu en jeu
+PADMAP = os.path.join(ROOT, "pbr-padmap.cfg")                           # mapping manettes, lu par le jeu (recomp/runtime/hle_input.c)
+PAD_ACTIONS = ["A", "B", "ONE", "TWO", "PLUS", "MINUS", "UP", "DOWN", "LEFT", "RIGHT", "HOME"]
+PAD_ACTION_LABELS = {"A": "A", "B": "B", "ONE": "1", "TWO": "2", "PLUS": "+", "MINUS": "-",
+                     "UP": "Croix haut", "DOWN": "Croix bas", "LEFT": "Croix gauche", "RIGHT": "Croix droite", "HOME": "HOME"}
+# sources par défaut (manette XInput standard) : A = bouton 13 + gâchette droite, etc.
+PAD_DEFAULTS = {"A": ["btn12", "rt"], "B": ["btn13", "lt"], "ONE": ["btn14"], "TWO": ["btn15"],
+                "PLUS": ["btn4"], "MINUS": ["btn5"], "UP": ["pov0"], "DOWN": ["pov4"],
+                "LEFT": ["pov6"], "RIGHT": ["pov2"], "HOME": ["btn10"]}
+# sources proposées dans l'interface : (libellé, source)
+PAD_SOURCES = ([("Aucun", "none")]
+               + [("Bouton %d" % (i + 1), "btn%d" % i) for i in range(32)]
+               + [("Croix (POV) %s" % n, "pov%d" % i) for i, n in enumerate(
+                   ["haut", "haut-droite", "droite", "bas-droite", "bas", "bas-gauche", "gauche", "haut-gauche"])]
+               + [("Axe %s %s" % (a, d), "axis%d%s" % (i, d)) for i, a in enumerate(["X", "Y", "Z", "RX", "RY", "RZ"])
+                  for d in ("+", "-")]
+               + [("Gâchette gauche (LT)", "lt"), ("Gâchette droite (RT)", "rt")])
 
 VERSION = "1.2.0"   # version du portage (lanceur + paquet) ; package.py la lit pour les informations de version de l'exe
 
@@ -85,6 +101,69 @@ def save_settings(st):
     with open(SETTINGS, "w", encoding="utf8") as f:
         for k in DEFAULT_SETTINGS:
             f.write(f"{k}={int(st.get(k, DEFAULT_SETTINGS[k]))}\n")
+
+
+# ------------------------------------------------------------------------------------------------ manettes
+
+def load_padmap():
+    """{pad 0..3: {action: [sources]}} depuis pbr-padmap.cfg ; actions absentes = défaut XInput (runtime)."""
+    out = {}
+    try:
+        with open(PADMAP, encoding="utf8") as f:
+            for line in f:
+                line = line.split("#", 1)[0].strip()
+                if not line or "=" not in line:
+                    continue
+                k, _, v = line.partition("=")
+                k, v = k.strip(), v.strip()
+                if not k.startswith("pad") or "." not in k:
+                    continue
+                pad_s, _, act = k.partition(".")
+                try:
+                    pad = int(pad_s[3:])
+                except ValueError:
+                    continue
+                if pad < 0 or pad > 3 or act not in PAD_ACTIONS:
+                    continue
+                srcs = [x.strip() for x in v.split("+") if x.strip()]
+                out.setdefault(pad, {})[act] = srcs if srcs else ["none"]
+    except OSError:
+        pass
+    return out
+
+
+def save_padmap(pm):
+    """pm : {pad: {action: [sources]}} -> pbr-padmap.cfg (une ligne par action définie)."""
+    with open(PADMAP, "w", encoding="utf8") as f:
+        f.write("# Mapping des manettes lu par le jeu (PBR-Launcher, onglet Manettes)." + chr(10))
+        f.write("# pad<N>.<ACTION> = source   (actions : %s)" % " ".join(PAD_ACTIONS) + chr(10))
+        f.write("# sources : btn0..btn127, pov0..pov7, axis0+ axis0- .. axis5+ axis5-, lt, rt, none" + chr(10))
+        f.write("# plusieurs sources possibles en les séparant par « + » (ex. pad0.A = btn12+rt)" + chr(10))
+        for pad in sorted(pm):
+            for act in PAD_ACTIONS:
+                if act in pm[pad]:
+                    f.write("pad%d.%s = %s" % (pad, act, "+".join(pm[pad][act])) + chr(10))
+
+
+def padmap_effective(pm):
+    """Mapping effectif (fichier sinon défaut) : {pad: {action: [sources]}} pour les 4 manettes."""
+    out = {}
+    for pad in range(4):
+        out[pad] = {act: pm.get(pad, {}).get(act, PAD_DEFAULTS[act]) for act in PAD_ACTIONS}
+    return out
+
+
+def list_pads(log=print):
+    """Exécute le jeu avec --padlist et renvoie sa sortie (manettes XInput + DirectInput détectées)."""
+    exe = find_exe()
+    if not exe:
+        return "Exécutable du jeu introuvable : lancez d'abord « Préparer le jeu »."
+    try:
+        r = subprocess.run([exe, "--padlist"], capture_output=True, text=True, timeout=30,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        return (r.stdout or "") + (r.stderr or "")
+    except Exception as e:   # noqa: BLE001
+        return "Échec de la détection : %r" % e
 
 
 # ------------------------------------------------------------------------------------------------ outils

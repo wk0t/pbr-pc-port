@@ -420,10 +420,11 @@ static void draw_menu(float sc, float ox, float oy, int w, int h) {
             "Clavier : Entrée / Espace = A,  Retour arrière / X = B",
             "Flèches ou ZQSD = croix,  1 / 2,  + / - (ou P / M)",
             "Échap ou Tab = HOME,  F11 ou Alt+Entrée = plein écran",
-            "Manettes XInput 1 à 4 = joueurs 1 à 4 (stick droit = pointeur)",
-            "Menu : F1, ou Retour + Démarrer sur la manette 1",
+            "Manettes 1 à 4 (XInput ou DirectInput : toute manette Windows) = joueurs 1 à 4",
+            "Mapping des boutons personnalisable : pbr-padmap.cfg (onglet Manettes du lanceur)",
+            "Menu : F1, ou Retour + Démarrer sur la manette 1 (selon le mapping)",
             "Cliquez ou appuyez sur Échap pour fermer cette aide." };
-        for (int i = 0; i < 8; i++) text(PX0 + 40, 130.0f + i * 52.0f, lines[i], 21, i == 7 ? 0x8B90A0FF : 0xE8EAF0FF);
+        for (int i = 0; i < 9; i++) text(PX0 + 40, 130.0f + i * 48.0f, lines[i], 20, i == 8 ? 0x8B90A0FF : 0xE8EAF0FF);
     }
 }
 

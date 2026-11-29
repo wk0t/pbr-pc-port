@@ -307,6 +307,7 @@ int main(int argc, char** argv) {
 #ifdef PPC_TRACE
     AddVectoredExceptionHandler(1, crash_handler);
 #endif
+    if (argc > 1 && !strcmp(argv[1], "--padlist")) { extern void input_padlist(void); input_padlist(); return 0; }   /* liste les manettes (XInput + DirectInput) et quitte */
     for (int i = 1; i + 1 < argc; i++) if (!strcmp(argv[i], "--hostprof")) {
         hp_path = argv[i + 1]; DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &hp_thread, 0, FALSE, DUPLICATE_SAME_ACCESS);
         CreateThread(NULL, 0, hostprof, NULL, 0, NULL);

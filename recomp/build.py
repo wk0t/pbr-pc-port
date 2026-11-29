@@ -131,7 +131,7 @@ def main():
             if compile_one(s, obj / (s.stem + ".o"), args.opt, includes)[1]:
                 return 1
         ldx = os.environ.get("PBR_LDFLAGS", "").split()   # drapeaux d'édition de liens supplémentaires (ex. -fprofile-generate)
-        r = subprocess.run([GCC, "-static", "-o", args.exe] + [str(o) for o in objs] + ["-lm", "-lwinmm", "-lopengl32", "-lgdi32", "-luser32", "-lwindowscodecs", "-lole32", "-luuid"] + ldx, capture_output=True, text=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        r = subprocess.run([GCC, "-static", "-o", args.exe] + [str(o) for o in objs] + ["-lm", "-lwinmm", "-lopengl32", "-lgdi32", "-luser32", "-lwindowscodecs", "-lole32", "-luuid", "-ldxguid", "-ldinput8"] + ldx, capture_output=True, text=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         if not r.returncode:
             break
         if attempt:
