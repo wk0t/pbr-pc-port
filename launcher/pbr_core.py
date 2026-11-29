@@ -25,7 +25,7 @@ BUILD_DIR = os.path.join(ROOT, "build", "recomp")
 CONFIG = os.path.join(HERE, "config.json")                              # réglages du lanceur (chemins d'outils, image)
 SETTINGS = os.path.join(ROOT, "pbr-settings.cfg")                       # réglages du jeu, partagés avec le menu en jeu
 
-VERSION = "1.1.0"   # version du portage (lanceur + paquet) ; package.py la lit pour les informations de version de l'exe
+VERSION = "1.2.0"   # version du portage (lanceur + paquet) ; package.py la lit pour les informations de version de l'exe
 
 GAME_ID = "RPBP01"
 DOL_SHA1 = "ffcd539d239722b8bb27e45c9ad4aacc818c8933"                   # main.dol de RPBP01 (recomp/dol.py)
