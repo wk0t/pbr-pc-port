@@ -103,6 +103,54 @@ def save_settings(st):
             f.write(f"{k}={int(st.get(k, DEFAULT_SETTINGS[k]))}\n")
 
 
+# ------------------------------------------------------------------------------------------------ mesure de performances
+
+def benchmark(cfg, log, seconds=15):
+    """Lance le jeu en fenêtre (réglages actuels) pendant `seconds` secondes, puis rapporte les i/s
+    (lignes « [perf] 60 retraces en X ms » du journal) et le temps de dessin GL moyen par image."""
+    exe = find_exe()
+    if not exe:
+        return "Exécutable introuvable : lancez d'abord « Préparer le jeu »."
+    gdir = game_dir(cfg)
+    if not os.path.isdir(gdir) or not check_game_dir(gdir)[0]:
+        return "Disque non extrait : lancez d'abord « Préparer le jeu »."
+    w = cfg.get("window", [1024, 768])
+    cmd = [exe, "--dol", os.path.join(gdir, "sys", "main.dol"), "--files", os.path.join(gdir, "files"),
+           "--window", str(w[0]), str(w[1]), "--mute"]
+    log("Mesure des performances pendant %d s (fenêtre du jeu, réglages actuels : échelle x%d, vsync %s) ..."
+        % (seconds, load_settings().get("scale", 1), "on" if load_settings().get("vsync") else "off"))
+    import tempfile
+    with tempfile.TemporaryFile(mode="w+", encoding="utf8", errors="replace") as tf:
+        try:
+            proc = subprocess.Popen(cmd, cwd=ROOT, stdout=tf, stderr=subprocess.STDOUT,
+                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except OSError as e:
+            return "Lancement impossible : %r" % e
+        import time as _t
+        _t.sleep(seconds)
+        proc.terminate()
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+        tf.seek(0)
+        txt = tf.read()
+    import re as _re
+    rates = [r for r in (60000.0 / float(m) for m in _re.findall(r"60 retraces en ([0-9.]+) ms", txt)) if r > 10]   # ignore le premier intervalle partiel
+    draws = [float(m) / 60.0 for m in _re.findall(r"gxr_draw total ([0-9.]+) ms", txt)]
+    if not rates:
+        return "Aucune mesure (journal trop court) — relancez la mesure."
+    avg = sum(rates) / len(rates)
+    line = "Résultat : %.0f i/s en moyenne sur %d s (%.0f..%.0f i/s)" % (avg, seconds, min(rates), max(rates))
+    if draws:
+        line += " ; dessin GL moyen %.2f ms/image" % (sum(draws) / len(draws))
+    st = load_settings()
+    line += "  [réglages mesurés : échelle interne x%d, FSR/NIS %s, vsync %s]" % (
+        st.get("scale", 1), ["off", "FSR 1", "NIS"][st.get("upscale", 0)], "on" if st.get("vsync") else "off")
+    log(line)
+    return line
+
+
 # ------------------------------------------------------------------------------------------------ manettes
 
 def load_padmap():

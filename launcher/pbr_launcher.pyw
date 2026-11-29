@@ -380,6 +380,7 @@ class App(tk.Tk if tk else object):
         bar.grid(row=4, column=0, columnspan=4, sticky="w", pady=(10, 0))
         ttk.Button(bar, text="Dossier des sauvegardes", command=self._open_saves).pack(side="left")
         ttk.Button(bar, text="Vider le cache de shaders", command=self._clear_shaders).pack(side="left", padx=8)
+        ttk.Button(bar, text="Mesurer les i/s (15 s)", command=self._benchmark).pack(side="left", padx=8)
         ttk.Button(bar, text="Réglages par défaut", command=self._defaults).pack(side="left")
         m = self._card(t, "Mods (textures de remplacement, format des packs Dolphin)")
         self.var_mods = self._check(m, 1, "Activer les mods (images tex1_*.png, sous-dossiers compris)", self.cfg.get("mods", True))
@@ -634,6 +635,17 @@ class App(tk.Tk if tk else object):
         d = os.path.join(core.ROOT, "build", "recomp", "nand")
         os.makedirs(d, exist_ok=True)
         os.startfile(d)
+
+    def _benchmark(self):
+        if self.proc:
+            messagebox.showwarning("Mesure", "Le jeu tourne déjà.")
+            return
+        self._collect(); core.save_config(self.cfg)
+        self._logline("Mesure des performances ...")
+        def work():
+            core.benchmark(self.cfg, self._logline, seconds=15)
+            self.after(0, self._refresh)
+        threading.Thread(target=work, daemon=True).start()
 
     def _clear_shaders(self):
         p = os.path.join(core.ROOT, "build", "recomp", "shader-cache.bin")
