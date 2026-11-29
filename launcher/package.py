@@ -61,28 +61,54 @@ def copy_tree(src, dst, skip_dirs=(), skip_ext=()):
     return n
 
 
+def make_bmp_ico(path, sizes=(32, 48)):
+    """Icône ICO au format BMP (DIB 32 bpp), générée depuis l'icône du jeu.
+
+    Format volontairement BMP et non PNG-compressé : une grosse ressource icône PNG dans .rsrc fait
+    surgir des heuristiques antivirus (Gen:Variant.Barys / Win64/GenKryptik), et même une petite icône
+    PNG reste un marqueur pour certains moteurs. Les tailles sont petites (32/48).
+    """
+    import struct
+    from PIL import Image
+    src = os.path.join(HERE, "assets", "icon.png")
+    if not os.path.isfile(src):
+        src = os.path.join(HERE, "assets", "pbr.ico")
+    entries, datas = [], []
+    for size in sizes:
+        im = Image.open(src).convert("RGBA").resize((size, size), Image.LANCZOS)
+        px = im.tobytes()
+        rows = []
+        for y in range(size - 1, -1, -1):
+            row = bytearray()
+            for x in range(size):
+                r, g, b, a = px[(y * size + x) * 4:(y * size + x) * 4 + 4]
+                row += bytes((b, g, r, a))
+            rows.append(bytes(row))
+        xor = b"".join(rows)
+        and_mask = b"\x00" * (size * ((size + 31) // 32) * 4)
+        bi = struct.pack("<IiiHHIIiiII", 40, size, size * 2, 1, 32, 0, len(xor) + len(and_mask), 0, 0, 0, 0)
+        datas.append(bi + xor + and_mask)
+    off = 6 + 16 * len(sizes)
+    hdr = struct.pack("<HHH", 0, 1, len(sizes))
+    for size, dib in zip(sizes, datas):
+        entries.append(struct.pack("<BBBBHHII", size, size, 0, 0, 1, 32, len(dib), off))
+        off += len(dib)
+    with open(path, "wb") as f:
+        f.write(hdr + b"".join(entries) + b"".join(datas))
+
+
 def build_exe(gcc):
     os.makedirs(WORK, exist_ok=True)
     inc = os.path.join(PY, "Include")
-    lib = os.path.join(PY, "libs", "python313.lib")
-    if not os.path.isfile(lib):
-        lib = os.path.join(PY, "python313.lib")
-    if not os.path.isfile(lib):
-        sys.exit("python313.lib introuvable dans " + PY)
-    # Icône de l'exe : version PETITE (32/48) générée depuis l'icône du jeu. Une grosse icône multi-tailles
-    # dans .rsrc (PNG compressé, >100 Ko) fait surgir les heuristiques antivirus (Gen:Variant.Barys /
-    # Win64/GenKryptik sur VirusTotal) — testé : grosse icône = 3/13 sur Jotti, petite icône = 0/13.
-    icon = ""
+    # Pas de python313.lib au link : python313.dll est chargée par LoadLibrary dans launcher_main.c,
+    # pour ne PAS apparaître dans la table d'imports (l'import python3x.dll déclenche l'heuristique
+    # ESET Win64/GenKryptik_AGen sur VirusTotal — testé : exe avec import python313.dll = 1/68 ESET).
+    # Icône de l'exe : PETITE (32/48) au format BMP, générée depuis l'icône du jeu.
+    icon = os.path.join(WORK, "small_bmp.ico")
     try:
-        from PIL import Image
-        src = os.path.join(HERE, "assets", "icon.png")
-        if not os.path.isfile(src):
-            src = os.path.join(HERE, "assets", "pbr.ico")
-        if os.path.isfile(src):
-            small = os.path.join(WORK, "small.ico")
-            Image.open(src).convert("RGBA").save(small, sizes=[(32, 32), (48, 48)])
-            icon = small
-    except Exception:
+        make_bmp_ico(icon)
+    except Exception as e:
+        print("icône non générée (%s) : exe sans icône" % e)
         icon = ""
     rc = os.path.join(WORK, "version.rc")
     with open(rc, "w") as f:
@@ -112,7 +138,8 @@ def build_exe(gcc):
         res = None
     obj = os.path.join(WORK, "launcher_main.o")
     run([gcc, "-O2", "-mwindows", "-c", os.path.join(HERE, "launcher_main.c"), "-I", inc, "-o", obj])
-    cmd = [gcc, "-O2", "-mwindows", "-s", "-static-libgcc", obj, "-I", inc, lib, "-o", OUT_EXE,
+    # -s omis volontairement : un exe nu et dépouillé est une forme classique signalée par les heuristiques.
+    cmd = [gcc, "-O2", "-mwindows", "-static-libgcc", obj, "-I", inc, "-o", OUT_EXE,
            "-lshell32", "-luser32"]
     if res:
         cmd.append(res)
