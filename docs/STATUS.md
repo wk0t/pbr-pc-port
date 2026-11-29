@@ -15,7 +15,7 @@ Verified on Windows 11 with an RTX 3060 Laptop GPU (development machine). No min
 - Fixed (28 Nov 2026): the floating 3D HP gauge under a Pokémon that is hit now appears with its name, as in the original game (depth clamping like GX hardware; 8-bit EFB copy formats mapped to I8/IA8 textures).
 - Fixed (28 Nov 2026): after Alt+Tab or switching windows the game could not be brought back (a WM_MOUSELEAVE message storm when another window covered the game). Verified in fullscreen and windowed mode.
 - Fixed (28 Nov 2026, v1.1.0): preparing the game from `PBR-Launcher.exe` opened one terminal window per compiled file.
-- Changed (29 Nov 2026): the v1.1.0 package was rebuilt because some antivirus engines flagged the self-extracting launcher (false positive). The launcher now uses a PyInstaller bootloader compiled from source, folder mode (`runtime\`), no UPX.
+- Changed (29 Nov 2026): the v1.1.0 package was rebuilt because some antivirus engines flagged the launcher (false positive on the PyInstaller bootloader: Bkav Pro, Panda). `PBR-Launcher.exe` is now a plain native Win32 executable (MinGW, `launcher/launcher_main.c`, built by `launcher/package.py`) embedding CPython: `python313.dll` next to the exe, standard library and extensions in `runtime\` (`DLLs`, `Lib`, Tcl/Tk data). No self-extracting archive, no UPX; every file in the zip is a standard, individually clean binary.
 - Frame rate above 60 fps: not available. The game advances one logic step per 60 Hz retrace; unlocking the frame rate speeds the whole game up. A faithful solution needs interpolated in-between frames (see `TECHNICAL.md`, roadmap).
 - First appearance of a visual effect may still stutter once while its shader is compiled (cached afterwards).
 

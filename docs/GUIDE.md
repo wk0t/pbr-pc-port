@@ -18,7 +18,7 @@ Nothing from the game is distributed: the launcher reads *your* `main.dol`, tran
 
 1. Download `pbr-pc-port-<version>-Windows-x64.zip` from the [Releases](https://github.com/wk0t/pbr-pc-port/releases) page.
 2. Extract it to a folder with a short path, for example `C:\Games\pbr-pc-port`.
-3. Double-click **`PBR-Launcher.exe`** (or `Lancer.bat`). Keep the exe in that folder, next to `runtime\` (its libraries), `recomp\` and `launcher\`.
+3. Double-click **`PBR-Launcher.exe`** (or `Lancer.bat`). Keep the exe in that folder, next to `python313.dll`, `runtime\` (embedded Python: `DLLs\`, `Lib\`, Tcl/Tk data), `recomp\` and `launcher\`.
 
 From source instead: install Python 3.10+ from python.org and run `python launcher\pbr_launcher.pyw`.
 
@@ -32,7 +32,7 @@ From source instead: install Python 3.10+ from python.org and run `python launch
    - downloads `symbols.txt` from the decompilation project (function names only, hash checked);
    - generates the C code from your `main.dol`;
    - compiles two variants: a base one and an AVX2 one (used automatically when your CPU supports it).
-3. The four status lines turn green. The first preparation takes about 10 minutes; finished steps are skipped next time.
+3. The status lines turn green (the header shows a status pill). The first preparation takes about 10 minutes; finished steps are skipped next time. **Verify the disc** re-checks the extracted disc (`sys\main.dol`, revision), **Open the extracted folder** opens it.
 
 Optional: **Profile-guided optimisation** adds about 35 minutes once and saves about 6 % CPU time.
 
@@ -49,7 +49,7 @@ Click **PLAY** [JOUER]. The launcher minimises itself while you play (can be dis
 | Anisotropic filtering | Sharper textures at grazing angles (2× to 16×). |
 | Upscaling | How the image is enlarged to the window: bilinear, AMD FSR 1 or NVIDIA Image Scaling (NIS). FSR/NIS only act when the window is larger than the internal resolution. DLSS is impossible (proprietary API, no OpenGL). |
 | Sharpness (FSR / NIS) | Strength of the sharpening pass. |
-| Window size | Size of the game window in windowed mode. |
+| Window size | Size of the game window in windowed mode: presets or a custom width × height. |
 | Display format | Keep aspect (black bars), stretch, or integer pixels (640 or 854 × 480·k, crisp). |
 | Fullscreen | Borderless fullscreen; F11 or Alt+Enter in game. |
 | 16:9 widescreen | The game's native widescreen mode, as on a Wii set to 16:9 (applied at launch). |
@@ -80,12 +80,14 @@ Back up your save to a dated zip, restore a backup, or import a Dolphin save fol
 | Pause when the window is inactive | The game pauses (with a message) when you switch to another window. |
 | Minimise the launcher | Hides the launcher while playing. |
 | Saves folder / Clear shader cache / Default settings | Maintenance buttons. |
-| Mods | Enable texture replacement and texture extraction (section 9). |
+| Mods | Enable texture replacement and texture extraction (section 9); a custom pack folder can be set (empty = `mods\textures`). |
 | Tools | Paths to DolphinTool (only to extract RVZ/WIA/GCZ images) and gcc, plus a gcc installer. |
+| Launch | Extra command-line arguments for the game (e.g. `--uncapped`); **See the command line** shows the exact command. |
+| About | Version, license and repository information. |
 
 ## 6. In-game menu (F1)
 
-F1 (or Back + Start on a gamepad) opens a menu over the paused game: resolution, filtering, upscaling, sharpness, widescreen, frame limit, volume, mute, reverb, frame counter, console language/sound/clock, vertical sync, display format, Windows cursor, priority, background pause, plus screenshot, help, default settings, resume and quit. Image settings (brightness, contrast, saturation, gamma, sharp scaling) are in the launcher only. Changes are saved to `pbr-settings.cfg`, shared with the launcher.
+F1 (or Back + Start on a gamepad) opens a menu over the paused game, grouped in sections (Rendering / Display / Image / Sound / Wii console / System / Actions) with scrolling: resolution, filtering, upscaling, sharpness, sharp scaling, fullscreen, display format, vsync, widescreen, Windows cursor, 60 fps limit, frame counter, **brightness, contrast, saturation, gamma**, volume, mute, reverb, console sound, console language and clock, priority, background pause, plus screenshot, help, default settings, resume and quit. Changes apply immediately and are saved to `pbr-settings.cfg`, shared with the launcher.
 
 ## 7. Controls
 
@@ -129,7 +131,7 @@ Not supported yet: separate mipmap files (`_mip1`…; mipmaps are generated), DD
 | The game shows "Pause" | "Pause when the window is inactive" is on: click in the game window. |
 | Save not offered at the title screen | Set the console language to the save's language. |
 | Stutter the first time an effect appears | Shaders are compiled once and cached; later runs are smooth. **Clear shader cache** only after a driver change. |
-| Your antivirus flags `PBR-Launcher.exe` | PyInstaller launchers can trigger false positives. Release launchers are built with a PyInstaller bootloader compiled from source, in folder mode (`runtime\`), without UPX compression; the zip's SHA-256 is on the release page. Otherwise run `Lancer.bat` (needs Python 3.10+): the same launcher, from source. |
+| Your antivirus flags `PBR-Launcher.exe` | `PBR-Launcher.exe` is a plain native Win32 executable (MinGW, `launcher/launcher_main.c`) that embeds CPython (`python313.dll` next to the exe, standard library and extensions in `runtime\`); it is not a self-extracting packer, which is what heuristic engines usually flag. The zip's SHA-256 is on the release page, so you can check the download. If your antivirus still complains, run `Lancer.bat` (needs Python 3.10+ from python.org): the same launcher, from source. |
 | Anything else | Open **Log** [Journal] (`launcher\pbr-recomp.log`; previous runs: `.1.log`, `.2.log`) and attach it to a GitHub issue. A watchdog writes the state of all game threads to the log if the game stops for 5 seconds. |
 
 ## 11. What is not available

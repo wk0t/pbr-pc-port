@@ -25,13 +25,16 @@ BUILD_DIR = os.path.join(ROOT, "build", "recomp")
 CONFIG = os.path.join(HERE, "config.json")                              # réglages du lanceur (chemins d'outils, image)
 SETTINGS = os.path.join(ROOT, "pbr-settings.cfg")                       # réglages du jeu, partagés avec le menu en jeu
 
+VERSION = "1.1.0"   # version du portage (lanceur + paquet) ; package.py la lit pour les informations de version de l'exe
+
 GAME_ID = "RPBP01"
 DOL_SHA1 = "ffcd539d239722b8bb27e45c9ad4aacc818c8933"                   # main.dol de RPBP01 (recomp/dol.py)
 SYMBOLS_URL = "https://raw.githubusercontent.com/pbr-ret/pbr-decomp/2f00145d6b48689c2d182c409828b13cdf1e55f8/config/RPBP01/symbols.txt"
 SYMBOLS_SHA256 = "6103c6c326572b5163d422d931f994ce1e936b79e7fbad7e75e873f7cae184b4"
 SYMBOLS_PATHS = [os.path.join(ROOT, "build", "symbols.txt"), os.path.join(ROOT, "research", "pbr-decomp", "config", "RPBP01", "symbols.txt")]
 
-DEFAULT_CONFIG = {"image": "", "dolphin_tool": "", "gcc": "", "window": [1024, 768], "gx_thread": True, "pgo": False, "minimize": True, "mods": True, "texdump": False}
+DEFAULT_CONFIG = {"image": "", "dolphin_tool": "", "gcc": "", "window": [1024, 768], "gx_thread": True, "pgo": False, "minimize": True, "mods": True, "texdump": False,
+                  "mods_dir": "", "extra_args": ""}   # mods_dir : dossier de packs personnalisé (PBR_MODS) ; extra_args : arguments ajoutés au lancement du jeu
 BUILD_STAMP = os.path.join(BUILD_DIR, "build-stamp.txt")   # empreintes des sources ayant produit le code C et les exécutables en place
 PGO_MARK = os.path.join(BUILD_DIR, "pgo-ok.txt")   # présent : l'exécutable en place a été optimisé par profil
 DEFAULT_SETTINGS = {"scale": 1, "aniso": 0, "fullscreen": 0, "limit60": 1, "volume": 100, "mute": 0, "fps": 0, "reverb": 1, "widescreen": 0, "upscale": 0, "sharp": 2,
@@ -476,8 +479,12 @@ def build_command(cfg, st=None):
         cmd.append("--fullscreen")   # RecompLauncher, mode Big Picture : plein écran d'emblée
     if not cfg.get("mods", True):
         env["PBR_NOMODS"] = "1"   # mods/textures ignoré
+    if cfg.get("mods_dir"):
+        env["PBR_MODS"] = cfg["mods_dir"]   # dossier de packs de textures personnalisé
     if cfg.get("texdump", False):
         env["PBR_TEXDUMP_PNG"] = os.path.join(ROOT, "mods", "dump")   # textures du jeu en PNG, nommées comme les packs Dolphin
+    import shlex
+    cmd += shlex.split(cfg.get("extra_args", ""))   # arguments supplémentaires passés au jeu
     return cmd, env
 
 

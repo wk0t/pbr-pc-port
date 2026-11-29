@@ -18,7 +18,7 @@ Rien du jeu n'est distribué : le lanceur lit *votre* `main.dol`, le traduit en 
 
 1. Téléchargez `pbr-pc-port-<version>-Windows-x64.zip` sur la page [Releases](https://github.com/wk0t/pbr-pc-port/releases).
 2. Décompressez-le dans un dossier au chemin court, par exemple `C:\Jeux\pbr-pc-port`.
-3. Double-cliquez sur **`PBR-Launcher.exe`** (ou `Lancer.bat`). Laissez l'exe dans ce dossier, à côté de `runtime\` (ses bibliothèques), `recomp\` et `launcher\`.
+3. Double-cliquez sur **`PBR-Launcher.exe`** (ou `Lancer.bat`). Laissez l'exe dans ce dossier, à côté de `python313.dll`, `runtime\` (Python embarqué : `DLLs\`, `Lib\`, données Tcl/Tk), `recomp\` et `launcher\`.
 
 Depuis les sources : installez Python 3.10+ depuis python.org et lancez `python launcher\pbr_launcher.pyw`.
 
@@ -32,7 +32,7 @@ Onglet **Jeu** :
    - télécharge `symbols.txt` du projet de décompilation (noms de fonctions seulement, empreinte vérifiée) ;
    - génère le code C à partir de votre `main.dol` ;
    - compile deux variantes : une de base et une AVX2 (utilisée automatiquement si votre processeur la prend en charge).
-3. Les quatre lignes d'état passent au vert. La première préparation prend environ 10 minutes ; les étapes terminées sont sautées ensuite.
+3. Les lignes d'état passent au vert (l'en-tête affiche une pastille d'état). La première préparation prend environ 10 minutes ; les étapes terminées sont sautées ensuite. **Vérifier le disque** revérifie le disque extrait (`sys\main.dol`, révision), **Ouvrir le dossier extrait** l'ouvre.
 
 Facultatif : **Optimisation guidée par profil**, environ 35 minutes une seule fois, environ 6 % de calcul en moins.
 
@@ -49,7 +49,7 @@ Cliquez sur **JOUER**. Le lanceur se réduit pendant la partie (désactivable da
 | Filtrage anisotrope | Textures plus nettes vues de biais (2× à 16×). |
 | Mise à l'échelle | Agrandissement de l'image vers la fenêtre : bilinéaire, AMD FSR 1 ou NVIDIA Image Scaling (NIS). FSR/NIS n'agissent que si la fenêtre est plus grande que la résolution interne. DLSS est impossible (API propriétaire, pas d'OpenGL). |
 | Netteté (FSR / NIS) | Force de la passe d'affinage. |
-| Taille de la fenêtre | Taille de la fenêtre en mode fenêtré. |
+| Taille de la fenêtre | Taille de la fenêtre en mode fenêtré : préréglages ou largeur × hauteur personnalisée. |
 | Format d'affichage | Format conservé (bandes noires), étiré, ou pixels entiers (640 ou 854 × 480·k, image nette). |
 | Plein écran | Plein écran sans bordure ; F11 ou Alt+Entrée en jeu. |
 | Écran large 16:9 | Mode large natif du jeu, comme une Wii réglée en 16:9 (pris en compte au lancement). |
@@ -80,12 +80,14 @@ Copie datée de votre sauvegarde en zip, restauration d'une copie, ou importatio
 | Pause hors de la fenêtre | Le jeu se met en pause (avec un message) quand vous passez à une autre fenêtre. |
 | Réduire le lanceur | Cache le lanceur pendant la partie. |
 | Dossier des sauvegardes / Vider le cache de shaders / Réglages par défaut | Boutons d'entretien. |
-| Mods | Remplacement et extraction de textures (section 9). |
+| Mods | Remplacement et extraction de textures (section 9) ; un dossier de packs personnalisé peut être réglé (vide = `mods\textures`). |
 | Outils | Chemins de DolphinTool (seulement pour extraire les images RVZ/WIA/GCZ) et de gcc, et installation de gcc. |
+| Lancement | Arguments supplémentaires pour le jeu (ex. `--uncapped`) ; **Voir la ligne de commande** l'affiche. |
+| À propos | Version, licence et dépôt. |
 
 ## 6. Menu en jeu (F1)
 
-F1 (ou Back + Start à la manette) ouvre un menu sur le jeu en pause : résolution, filtrage, mise à l'échelle, netteté, écran large, limite d'images, volume, son coupé, réverbération, compteur d'images, langue/son/horloge de la console, synchronisation verticale, format d'affichage, curseur Windows, priorité, pause hors de la fenêtre, puis capture d'écran, aide, réglages par défaut, reprendre et quitter. Les réglages d'image (luminosité, contraste, saturation, gamma, mise à l'échelle nette) sont dans le lanceur seulement. Tout est enregistré dans `pbr-settings.cfg`, partagé avec le lanceur.
+F1 (ou Back + Start à la manette) ouvre un menu sur le jeu en pause, organisé en sections (Rendu / Affichage / Image / Son / Console Wii / Système / Actions) avec défilement : résolution, filtrage, mise à l'échelle, netteté, mise à l'échelle nette, plein écran, format d'affichage, synchronisation verticale, écran large, curseur Windows, limite à 60 images/s, compteur d'images, **luminosité, contraste, saturation, gamma**, volume, son coupé, réverbération, son de la console, langue et horloge de la console, priorité, pause hors de la fenêtre, puis capture d'écran, aide, réglages par défaut, reprendre et quitter. Tout s'applique immédiatement et est enregistré dans `pbr-settings.cfg`, partagé avec le lanceur.
 
 ## 7. Commandes
 
@@ -129,7 +131,7 @@ Pas encore pris en charge : fichiers de mipmaps séparés (`_mip1`… ; les mipm
 | Le jeu affiche « Pause » | L'option « Pause hors de la fenêtre » est active : cliquez dans la fenêtre du jeu. |
 | Sauvegarde non proposée à l'écran titre | Réglez la langue de la console sur celle de la sauvegarde. |
 | Saccade à la première apparition d'un effet | Les shaders sont compilés une fois puis gardés en cache ; les parties suivantes sont fluides. **Vider le cache de shaders** seulement après un changement de pilote. |
-| L'antivirus signale `PBR-Launcher.exe` | Faux positif possible des lanceurs PyInstaller. Le lanceur des releases est construit avec un chargeur PyInstaller recompilé depuis ses sources, en mode dossier (`runtime\`), sans compression UPX ; l'empreinte SHA-256 du zip est donnée sur la page de la release. Sinon, lancez `Lancer.bat` (Python 3.10+ requis) : même lanceur, depuis les sources. |
+| L'antivirus signale `PBR-Launcher.exe` | `PBR-Launcher.exe` est un exécutable Win32 natif ordinaire (MinGW, `launcher/launcher_main.c`) qui embarque CPython (`python313.dll` à côté de l'exe, bibliothèque standard et extensions dans `runtime\`) ; ce n'est pas un packeur auto-extractible, ce que les moteurs heuristiques signalent d'habitude. L'empreinte SHA-256 du zip est donnée sur la page de la release pour vérifier le téléchargement. Si l'antivirus insiste, lancez `Lancer.bat` (Python 3.10+ python.org requis) : même lanceur, depuis les sources. |
 | Autre problème | Ouvrez le **Journal** (`launcher\pbr-recomp.log` ; parties précédentes : `.1.log`, `.2.log`) et joignez-le à un ticket GitHub. Un chien de garde écrit l'état de tous les fils du jeu dans le journal si le jeu s'arrête 5 secondes. |
 
 ## 11. Ce qui n'est pas disponible

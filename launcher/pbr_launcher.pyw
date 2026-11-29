@@ -25,7 +25,7 @@ try:
 except ImportError:   # Python sans Tk : seules les options en ligne de commande fonctionnent
     tk = None
 
-WINDOWS = [("1024 x 768", (1024, 768)), ("1280 x 960", (1280, 960)), ("1600 x 1200", (1600, 1200)), ("1920 x 1440", (1920, 1440))]
+WINDOWS = [("1024 x 768", (1024, 768)), ("1280 x 960", (1280, 960)), ("1600 x 1200", (1600, 1200)), ("1920 x 1440", (1920, 1440)), ("Personnalisée…", None)]
 SCALES = [("1x — natif (640x528)", 1), ("2x — HD", 2), ("3x — 1440p", 3), ("4x — 1920p (QHD+)", 4), ("5x — ~4K", 5), ("6x — 4K+ (très lourd)", 6), ("8x — extrême", 8)]
 UPSCALE = [("Bilinéaire (d'origine)", 0), ("AMD FSR 1 (EASU + RCAS)", 1), ("NVIDIA Image Scaling (NIS)", 2)]
 SHARP = [("Maximale", 0), ("Forte", 1), ("Moyenne", 2), ("Faible", 3), ("Minimale", 4)]
@@ -131,6 +131,9 @@ class App(tk.Tk if tk else object):
         st.configure("TNotebook", background=BG, borderwidth=0, tabmargins=(0, 6, 0, 0))
         st.configure("TNotebook.Tab", background=PANEL2, foreground=MUTED, padding=(16, 8), font=("Segoe UI Semibold", 10), borderwidth=0)
         st.map("TNotebook.Tab", background=[("selected", PANEL)], foreground=[("selected", ACCENT)])
+        st.configure("TProgressbar", background=ACCENT, troughcolor=PANEL2)
+        st.configure("Pill.TLabel", background=PANEL, foreground="#7bd88f", font=("Segoe UI Semibold", 10), padding=(10, 4))
+        st.configure("Ver.TLabel", background=PANEL, foreground=MUTED, font=("Segoe UI", 9))
 
     def _card(self, parent, title):
         f = ttk.Frame(parent, style="Card.TFrame", padding=14)
@@ -140,9 +143,9 @@ class App(tk.Tk if tk else object):
         f.columnconfigure(3, weight=1)
         return f
 
-    def _combo(self, parent, row, col, label, choices, current, width=30):
+    def _combo(self, parent, row, col, label, choices, current, width=30, fallback=None):
         ttk.Label(parent, text=label, style="Card.TLabel").grid(row=row, column=col, sticky="w", pady=3, padx=(0, 8))
-        var = tk.StringVar(value=next((n for n, v in choices if v == current), choices[0][0]))
+        var = tk.StringVar(value=next((n for n, v in choices if v == current), fallback or choices[0][0]))
         ttk.Combobox(parent, textvariable=var, values=[n for n, _ in choices], state="readonly", width=width).grid(row=row, column=col + 1, sticky="w", padx=(0, 16))
         return var
 
@@ -151,10 +154,25 @@ class App(tk.Tk if tk else object):
         ttk.Checkbutton(parent, text=text, variable=var).grid(row=row, column=col, columnspan=span, sticky="w", pady=1)
         return var
 
-    def _tab(self, nb, title):
+    def _tab(self, nb, title, scroll=False):
         outer = ttk.Frame(nb, style="TFrame", padding=(0, 10, 0, 0))
         nb.add(outer, text=title)
-        return outer
+        if not scroll:
+            return outer
+        canvas = tk.Canvas(outer, bg=BG, highlightthickness=0)
+        sb = ttk.Scrollbar(outer, orient="vertical", command=canvas.yview)
+        inner = ttk.Frame(canvas, style="TFrame")
+        inner.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.create_window((0, 0), window=inner, anchor="nw")
+        canvas.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        canvas.pack(side="left", fill="both", expand=True)
+
+        def wheel(e):
+            canvas.yview_scroll(int(-e.delta / 120), "units")
+        canvas.bind("<Enter>", lambda e: canvas.bind_all("<MouseWheel>", wheel))
+        canvas.bind("<Leave>", lambda e: canvas.unbind_all("<MouseWheel>"))
+        return inner
 
     def _build(self):
         # En-tête : icône du jeu (fournie par le joueur, hors dépôt) et titre
@@ -171,7 +189,12 @@ class App(tk.Tk if tk else object):
         tbox.pack(side="left", fill="x", expand=True)
         ttk.Label(tbox, text="Pokémon Battle Revolution", style="Title.TLabel").pack(anchor="w")
         ttk.Label(tbox, text="Portage PC natif — recompilation statique, sans émulateur. Aucun contenu du jeu n'est fourni : utilisez votre propre disque.",
-                  style="Sub.TLabel", wraplength=640, justify="left").pack(anchor="w")
+                  style="Sub.TLabel", wraplength=560, justify="left").pack(anchor="w")
+        side = ttk.Frame(head, style="Head.TFrame")
+        side.pack(side="right")
+        ttk.Label(side, text="Portage PC v" + core.VERSION, style="Ver.TLabel").pack(anchor="e")
+        self.lbl_pill = ttk.Label(side, text="…", style="Pill.TLabel")
+        self.lbl_pill.pack(anchor="e", pady=(4, 0))
         tk.Frame(self, bg=ACCENT, height=3).pack(fill="x")
 
         # Barre du bas (toujours visible)
@@ -183,6 +206,8 @@ class App(tk.Tk if tk else object):
         ttk.Button(self.bottom, text="Dossier du jeu", command=lambda: os.startfile(core.ROOT)).pack(side="left", padx=6)
         self.lbl_run = ttk.Label(self.bottom, text="", style="Run.TLabel")
         self.lbl_run.pack(side="left", padx=12)
+        self.prog = ttk.Progressbar(self.bottom, mode="indeterminate", length=140)
+        # affichée seulement pendant une préparation
 
         nb = ttk.Notebook(self)
         nb.pack(fill="both", expand=True, padx=18, pady=(8, 0))
@@ -208,13 +233,15 @@ class App(tk.Tk if tk else object):
         self.btn_cancel = ttk.Button(bar, text="Annuler", command=self._cancel)
         self.btn_cancel.pack(side="left", padx=8)
         self.btn_cancel.state(["disabled"])
+        ttk.Button(bar, text="Vérifier le disque", command=self._check_disc).pack(side="left", padx=8)
+        ttk.Button(bar, text="Ouvrir le dossier extrait", command=lambda: os.startfile(core.game_dir(self.cfg))).pack(side="left", padx=8)
         self.var_pgo = self._check(g, 9, "Optimisation guidée par profil (facultative : ~35 min de préparation en plus, ~6 % de calcul en moins)", self.cfg.get("pgo", False))
         self.txt = tk.Text(t, height=9, bg=PANEL, fg=FG, insertbackground=FG, relief="flat", font=("Consolas", 9), wrap="word", bd=0, padx=10, pady=8)
         self.txt.pack(fill="both", expand=True)
         self.txt.configure(state="disabled")
 
         # --- Graphismes
-        t = self._tab(nb, "Graphismes")
+        t = self._tab(nb, "Graphismes", scroll=True)
         a = self._card(t, "Rendu")
         self.var_scale = self._combo(a, 1, 0, "Résolution interne", SCALES, self.st["scale"])
         self.var_aniso = self._combo(a, 2, 0, "Filtrage anisotrope", ANISO, self.st["aniso"])
@@ -223,7 +250,13 @@ class App(tk.Tk if tk else object):
         ttk.Label(a, text="La résolution interne agrandit le rendu 3D ; FSR (AMD) et NIS (NVIDIA) affinent l'image quand la fenêtre est plus grande que le rendu. DLSS n'est pas possible (API propriétaire, pas d'OpenGL).",
                   style="Muted.TLabel", wraplength=780, justify="left").grid(row=5, column=0, columnspan=4, sticky="w", pady=(6, 0))
         d = self._card(t, "Affichage")
-        self.var_win = self._combo(d, 1, 0, "Taille de la fenêtre", WINDOWS, tuple(self.cfg["window"]))
+        self.var_win = self._combo(d, 1, 0, "Taille de la fenêtre", WINDOWS, tuple(self.cfg["window"]), fallback=WINDOWS[-1][0])
+        ttk.Label(d, text="largeur × hauteur si « Personnalisée… »", style="Muted.TLabel").grid(row=1, column=2, sticky="w", padx=(0, 4))
+        self.var_ww = tk.StringVar(value=str(self.cfg["window"][0]))
+        self.var_wh = tk.StringVar(value=str(self.cfg["window"][1]))
+        ttk.Entry(d, textvariable=self.var_ww, width=6).grid(row=1, column=3, sticky="w")
+        ttk.Label(d, text="×", style="Card.TLabel").grid(row=1, column=4, sticky="w", padx=2)
+        ttk.Entry(d, textvariable=self.var_wh, width=6).grid(row=1, column=5, sticky="w")
         self.var_aspect = self._combo(d, 2, 0, "Format d'affichage", ASPECTS, self.st.get("aspect", 0), width=40)
         self.var_full = self._check(d, 3, "Plein écran (F11 ou Alt+Entrée en jeu)", self.st["fullscreen"])
         self.var_wide = self._check(d, 4, "Écran large 16:9 (mode natif du jeu, comme une Wii réglée en 16:9 ; pris en compte au lancement)", self.st["widescreen"])
@@ -232,7 +265,7 @@ class App(tk.Tk if tk else object):
         self.var_fps = self._check(d, 7, "Afficher le compteur d'images", self.st["fps"])
 
         # --- Image
-        t = self._tab(nb, "Image")
+        t = self._tab(nb, "Image", scroll=True)
         c = self._card(t, "Image (réglages du joueur, 100 % = image d'origine)")
         self.img_vars, self.img_lbls = {}, {}
         for row, (key, label, lo, hi) in enumerate((("bright", "Luminosité", 50, 150), ("contrast", "Contraste", 50, 150),
@@ -249,7 +282,7 @@ class App(tk.Tk if tk else object):
         ttk.Button(c, text="Image d'origine", command=lambda: [(v.set(100), self.img_lbls[k].configure(text="100 %")) for k, v in self.img_vars.items()]).grid(row=6, column=0, sticky="w", pady=(8, 0))
 
         # --- Son
-        t = self._tab(nb, "Son")
+        t = self._tab(nb, "Son", scroll=True)
         s = self._card(t, "Son")
         ttk.Label(s, text="Volume", style="Card.TLabel").grid(row=1, column=0, sticky="w")
         self.var_vol = tk.IntVar(value=int(self.st["volume"]))
@@ -262,7 +295,7 @@ class App(tk.Tk if tk else object):
         self.var_snd = self._combo(s, 4, 0, "Son de la console", SOUNDS, self.st.get("soundmode", 1), width=20)
 
         # --- Console Wii
-        t = self._tab(nb, "Console Wii")
+        t = self._tab(nb, "Console Wii", scroll=True)
         w = self._card(t, "Paramètres de la console (lus par le jeu au lancement, comme sur la Wii)")
         self.var_lang = self._combo(w, 1, 0, "Langue de la console", LANGS, self.st.get("language", 3), width=24)
         ttk.Label(w, text="Date et heure", style="Card.TLabel").grid(row=2, column=0, sticky="w", pady=3)
@@ -273,13 +306,13 @@ class App(tk.Tk if tk else object):
                   style="Muted.TLabel", wraplength=780, justify="left").grid(row=3, column=0, columnspan=4, sticky="w", pady=(6, 0))
 
         # --- Commandes
-        t = self._tab(nb, "Commandes")
+        t = self._tab(nb, "Commandes", scroll=True)
         c = self._card(t, "Commandes")
         ttk.Label(c, text=CONTROLS, style="Card.TLabel", wraplength=800, justify="left").grid(row=1, column=0, columnspan=4, sticky="w")
         self.var_oscur = self._check(c, 2, "Afficher aussi le curseur Windows au-dessus du jeu", self.st.get("oscursor", 0))
 
         # --- Sauvegardes
-        t = self._tab(nb, "Sauvegardes")
+        t = self._tab(nb, "Sauvegardes", scroll=True)
         v = self._card(t, "Votre partie")
         self.lbl_save = ttk.Label(v, text="", style="Card.TLabel", wraplength=780, justify="left")
         self.lbl_save.grid(row=1, column=0, columnspan=4, sticky="w")
@@ -294,7 +327,7 @@ class App(tk.Tk if tk else object):
                   style="Muted.TLabel", wraplength=780, justify="left").grid(row=3, column=0, columnspan=4, sticky="w", pady=(8, 0))
 
         # --- Avancé
-        t = self._tab(nb, "Avancé")
+        t = self._tab(nb, "Avancé", scroll=True)
         p = self._card(t, "Performances et système")
         self.var_thr = self._check(p, 1, "Fil de rendu dédié (recommandé sur processeur multicœur)", self.cfg.get("gx_thread", True))
         self.var_prio = self._check(p, 2, "Priorité haute pour le jeu (moins de saccades quand d'autres programmes tournent)", self.st.get("priority", 0))
@@ -306,10 +339,14 @@ class App(tk.Tk if tk else object):
         ttk.Button(bar, text="Vider le cache de shaders", command=self._clear_shaders).pack(side="left", padx=8)
         ttk.Button(bar, text="Réglages par défaut", command=self._defaults).pack(side="left")
         m = self._card(t, "Mods (textures de remplacement, format des packs Dolphin)")
-        self.var_mods = self._check(m, 1, "Activer les mods (images tex1_*.png dans le dossier mods/textures, sous-dossiers compris)", self.cfg.get("mods", True))
+        self.var_mods = self._check(m, 1, "Activer les mods (images tex1_*.png, sous-dossiers compris)", self.cfg.get("mods", True))
         self.var_dump = self._check(m, 2, "Extraire les textures du jeu pendant la partie (mods/dump, pour créer un pack)", self.cfg.get("texdump", False))
+        ttk.Label(m, text="Dossier des packs personnalisé (vide = mods\\textures)", style="Card.TLabel").grid(row=3, column=0, sticky="w", pady=(6, 3))
+        self.var_modsdir = tk.StringVar(value=self.cfg.get("mods_dir", ""))
+        ttk.Entry(m, textvariable=self.var_modsdir).grid(row=3, column=1, columnspan=2, sticky="ew", padx=8, pady=(6, 3))
+        ttk.Button(m, text="Parcourir…", command=lambda: self._pick_dir(self.var_modsdir, "Dossier des packs de textures")).grid(row=3, column=3, sticky="w", pady=(6, 3))
         mb = ttk.Frame(m, style="Card.TFrame")
-        mb.grid(row=3, column=0, columnspan=4, sticky="w", pady=(10, 0))
+        mb.grid(row=4, column=0, columnspan=4, sticky="w", pady=(10, 0))
         ttk.Button(mb, text="Dossier des mods", command=self._open_mods).pack(side="left")
         o = self._card(t, "Outils (seulement si besoin)")
         ttk.Label(o, text="DolphinTool.exe", style="Card.TLabel").grid(row=1, column=0, sticky="w")
@@ -323,11 +360,59 @@ class App(tk.Tk if tk else object):
         ttk.Button(o, text="Installer…", command=self._install_gcc).grid(row=2, column=3, padx=(4, 0), pady=(4, 0), sticky="w")
         self.lbl_tools = ttk.Label(o, text="", style="Muted.TLabel", wraplength=780, justify="left")
         self.lbl_tools.grid(row=3, column=0, columnspan=4, sticky="w", pady=(6, 0))
+        l = self._card(t, "Lancement")
+        ttk.Label(l, text="Arguments supplémentaires du jeu (séparés par des espaces)", style="Card.TLabel").grid(row=1, column=0, sticky="w", pady=3)
+        self.var_extra = tk.StringVar(value=self.cfg.get("extra_args", ""))
+        ttk.Entry(l, textvariable=self.var_extra).grid(row=1, column=1, columnspan=2, sticky="ew", padx=8)
+        ttk.Label(l, text="Exemples : --uncapped (cadence libre), --hidden (sans fenêtre, essais). Laisser vide en usage normal.",
+                  style="Muted.TLabel", wraplength=780, justify="left").grid(row=2, column=0, columnspan=4, sticky="w", pady=(4, 0))
+        lb = ttk.Frame(l, style="Card.TFrame")
+        lb.grid(row=3, column=0, columnspan=4, sticky="w", pady=(10, 0))
+        ttk.Button(lb, text="Voir la ligne de commande", command=self._show_cmd).pack(side="left")
+        ab = self._card(t, "À propos")
+        ttk.Label(ab, text=("Portage PC v" + core.VERSION + " — recompilation statique de main.dol (Wii RPBP01), runtime natif OpenGL 3.3, sans émulateur.\n"
+                            "Aucun contenu du jeu n'est distribué : le code C est généré et compilé sur votre machine à partir de VOTRE image du disque.\n"
+                            "Dépôt public : github.com/wk0t/pbr-pc-port (recompilateur, runtime, lanceur, documentation). Le lanceur embarque CPython (voir runtime\\PYTHON-LICENSE.txt)."),
+                  style="Card.TLabel", wraplength=780, justify="left").grid(row=1, column=0, columnspan=4, sticky="w")
 
     def _open_mods(self):
         d = os.path.join(core.ROOT, "mods", "textures")
         os.makedirs(d, exist_ok=True)
         os.startfile(d)
+
+    def _pick_dir(self, var, title):
+        d = filedialog.askdirectory(title=title)
+        if d:
+            var.set(os.path.normpath(d))
+            self._collect()
+            core.save_config(self.cfg)
+            self._refresh()
+
+    def _check_disc(self):
+        self._collect()
+        core.save_config(self.cfg)
+        gdir = core.game_dir(self.cfg)
+        if os.path.isdir(gdir):
+            ok, msg = core.check_game_dir(gdir)
+        else:
+            ok, msg = False, "pas encore extrait (choisissez l'image du disque)"
+        if ok:
+            messagebox.showinfo("Disque", msg + "\n\nDossier : " + gdir)
+        else:
+            messagebox.showwarning("Disque", msg + "\n\nDossier examiné : " + gdir)
+        self._refresh()
+
+    def _show_cmd(self):
+        self._collect()
+        core.save_config(self.cfg)
+        try:
+            cmd, env = core.build_command(self.cfg)
+            self._logline("Ligne de commande : " + " ".join(cmd))
+            extra = {k: v for k, v in env.items() if k.startswith("PBR_")}
+            if extra:
+                self._logline("Variables : " + " ".join(k + "=" + v for k, v in sorted(extra.items())))
+        except Exception as e:   # noqa: BLE001
+            self._logline("Ligne de commande indisponible : " + repr(e))
 
     # ------------------------------------------------------------------ état
     def _logline(self, s):
@@ -342,7 +427,17 @@ class App(tk.Tk if tk else object):
         self.cfg["image"] = self.var_img.get().strip()
         self.cfg["dolphin_tool"] = self.var_dol.get().strip()
         self.cfg["gcc"] = self.var_gcc.get().strip()
-        self.cfg["window"] = list(dict(WINDOWS)[self.var_win.get()])
+        w = dict(WINDOWS)[self.var_win.get()]
+        if w is None:
+            try:
+                w = (int(self.var_ww.get()), int(self.var_wh.get()))
+                w = (min(max(w[0], 320), 7680), min(max(w[1], 240), 4320))
+            except ValueError:
+                w = (1024, 768)
+                self.var_ww.set("1024"); self.var_wh.set("768")
+        self.cfg["window"] = list(w)
+        self.cfg["mods_dir"] = self.var_modsdir.get().strip()
+        self.cfg["extra_args"] = self.var_extra.get().strip()
         self.cfg["gx_thread"] = self.var_thr.get()
         self.cfg["pgo"] = bool(self.var_pgo.get())
         self.cfg["minimize"] = bool(self.var_min.get())
@@ -376,6 +471,15 @@ class App(tk.Tk if tk else object):
         self.btn_prep.state(["disabled"] if self.busy else ["!disabled"])
         self.lbl_save.configure(text=("Sauvegarde présente : " + os.path.join(core.NAND_DIR, "GeniusPbr", "PbrSaveData")) if core.save_present()
                                 else "Aucune sauvegarde pour l'instant : le jeu en crée une à la première partie, ou importez la vôtre.")
+        if self.busy:
+            pill, color = "Préparation en cours…", "#ffcb05"
+        elif self.proc:
+            pill, color = "Jeu en cours", "#7bd88f"
+        elif ready:
+            pill, color = "Prêt à jouer", "#7bd88f"
+        else:
+            pill, color = "À préparer", "#ff7b72"
+        self.lbl_pill.configure(text=pill, foreground=color)
         if not self.proc and not self.lbl_run.cget("text"):
             self.lbl_run.configure(text="Prêt à jouer." if ready else "Préparez le jeu (onglet Jeu).")
 
@@ -472,6 +576,8 @@ class App(tk.Tk if tk else object):
         core.save_config(self.cfg)
         self.busy, self.cancel = True, False
         self.btn_cancel.state(["!disabled"])
+        self.prog.pack(side="left", padx=12)
+        self.prog.start(80)
         self._refresh()
 
         def work():
@@ -483,7 +589,7 @@ class App(tk.Tk if tk else object):
                 self._logline("ERREUR inattendue : " + repr(e))
             finally:
                 self.busy = False
-                self.after(0, lambda: (self.btn_cancel.state(["disabled"]), self._refresh()))
+                self.after(0, lambda: (self.btn_cancel.state(["disabled"]), self.prog.stop(), self.prog.pack_forget(), self._refresh()))
         threading.Thread(target=work, daemon=True).start()
 
     def _play(self):

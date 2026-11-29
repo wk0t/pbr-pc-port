@@ -88,6 +88,7 @@ static void settings_apply(int startup) {
     if (!startup) {
         gxr_request_quality(g_set.scale, g_set.aniso);
         platform_request_fullscreen(g_set.fullscreen);
+        gxr_invalidate_state();   /* rebinding des textures (mise à l'échelle nette) et état GL après changement */
     }
 }
 void settings_apply_startup(void) { settings_apply(1); }
@@ -190,77 +191,125 @@ static void text(float x, float y, const char* s, float px, uint32_t rgba) {
 #define PW 720.0f
 #define ROW0 124.0f
 #define ROWH 22.5f
-enum { K_CHOICE, K_ACTION };
-typedef struct { const char* label; int kind; } Item;
-/* Indices utilisés par value_text/change/activate : 0..18 réglages (11..13 : console Wii, 14..18 : affichage et système), 19..23 actions. */
-static const Item items[] = {
-    { "Résolution interne", K_CHOICE }, { "Filtrage anisotrope", K_CHOICE }, { "Plein écran", K_CHOICE }, { "Limiter à 60 images/s", K_CHOICE },
-    { "Volume", K_CHOICE }, { "Son coupé", K_CHOICE }, { "Réverbération audio", K_CHOICE }, { "Compteur d'images", K_CHOICE },
-    { "Écran large (16:9)", K_CHOICE },
-    { "Mise à l'échelle", K_CHOICE }, { "Netteté (FSR / NIS)", K_CHOICE },
-    { "Langue de la console", K_CHOICE }, { "Son de la console", K_CHOICE }, { "Date de la console", K_CHOICE },
-    { "Synchronisation verticale", K_CHOICE }, { "Format d'affichage", K_CHOICE }, { "Curseur Windows visible", K_CHOICE },
-    { "Priorité haute", K_CHOICE }, { "Pause hors de la fenêtre", K_CHOICE },
-    { "Capture d'écran", K_ACTION }, { "Commandes", K_ACTION }, { "Réglages par défaut", K_ACTION }, { "Reprendre la partie", K_ACTION }, { "Quitter le jeu", K_ACTION },
+#define MAXVIS 23       /* lignes visibles dans le panneau (hauteur utile / ROWH) */
+enum { K_CHOICE, K_ACTION, K_HEAD };
+enum { S_RENDU, S_AFFICHAGE, S_IMAGE, S_SON, S_CONSOLE, S_SYSTEME, S_ACTIONS, S_NB };
+typedef struct { const char* label; int kind; int section; } Item;
+/* Indices utilisés par value_text/change/activate. */
+enum {
+    I_SCALE, I_ANISO, I_UPSCALE, I_SHARP, I_PIXF,
+    I_FULL, I_ASPECT, I_VSYNC, I_WIDE, I_OSCUR, I_LIMIT, I_FPS,
+    I_BRIGHT, I_CONTRAST, I_SATUR, I_GAMMA,
+    I_VOL, I_MUTE, I_REV, I_SND,
+    I_LANG, I_CLOCK,
+    I_PRIO, I_BGPAUSE,
+    A_CAPTURE, A_HELP, A_DEFAULTS, A_RESUME, A_QUIT,
+    NITEMS
 };
-#define NITEMS ((int)(sizeof items / sizeof items[0]))
-static int sel, show_help;
+static const char* const section_names[S_NB] = { "Rendu", "Affichage", "Image", "Son", "Console Wii", "Système", "Actions" };
+static const Item items[] = {
+    { "Résolution interne", K_CHOICE, S_RENDU }, { "Filtrage anisotrope", K_CHOICE, S_RENDU }, { "Mise à l'échelle", K_CHOICE, S_RENDU },
+    { "Netteté (FSR / NIS)", K_CHOICE, S_RENDU }, { "Mise à l'échelle nette (pixels nets)", K_CHOICE, S_RENDU },
+    { "Plein écran", K_CHOICE, S_AFFICHAGE }, { "Format d'affichage", K_CHOICE, S_AFFICHAGE }, { "Synchronisation verticale", K_CHOICE, S_AFFICHAGE },
+    { "Écran large (16:9)", K_CHOICE, S_AFFICHAGE }, { "Curseur Windows visible", K_CHOICE, S_AFFICHAGE }, { "Limiter à 60 images/s", K_CHOICE, S_AFFICHAGE },
+    { "Compteur d'images", K_CHOICE, S_AFFICHAGE },
+    { "Luminosité", K_CHOICE, S_IMAGE }, { "Contraste", K_CHOICE, S_IMAGE }, { "Saturation", K_CHOICE, S_IMAGE }, { "Gamma", K_CHOICE, S_IMAGE },
+    { "Volume", K_CHOICE, S_SON }, { "Son coupé", K_CHOICE, S_SON }, { "Réverbération audio", K_CHOICE, S_SON }, { "Son de la console", K_CHOICE, S_SON },
+    { "Langue de la console", K_CHOICE, S_CONSOLE }, { "Date de la console", K_CHOICE, S_CONSOLE },
+    { "Priorité haute", K_CHOICE, S_SYSTEME }, { "Pause hors de la fenêtre", K_CHOICE, S_SYSTEME },
+    { "Capture d'écran", K_ACTION, S_ACTIONS }, { "Commandes", K_ACTION, S_ACTIONS }, { "Réglages par défaut", K_ACTION, S_ACTIONS },
+    { "Reprendre la partie", K_ACTION, S_ACTIONS }, { "Quitter le jeu", K_ACTION, S_ACTIONS },
+};
+static int sel, show_help, top;   /* top : première ligne affichée (défilement) */
 static const int scales[] = { 1, 2, 3, 4, 5, 6, 8 };
 static const int anisos[] = { 0, 2, 4, 8, 16 };
 
+/* Table de disposition : lignes d'en-tête de section + lignes de réglages, dans l'ordre. */
+static int lay_kind[64], lay_item[64], lay_n;
+static void layout_build(void) {
+    lay_n = 0;
+    int last = -1;
+    for (int i = 0; i < NITEMS; i++) {
+        if (items[i].section != last) { lay_kind[lay_n] = K_HEAD; lay_item[lay_n] = items[i].section; lay_n++; last = items[i].section; }
+        lay_kind[lay_n] = items[i].kind; lay_item[lay_n] = i; lay_n++;
+    }
+}
+static int layout_row_of_item(int i) {   /* ligne de disposition d'un réglage */
+    for (int r = 0; r < lay_n; r++)
+        if (lay_kind[r] != K_HEAD && lay_item[r] == i) return r;
+    return 0;
+}
+static void ensure_visible(void) {
+    int r = layout_row_of_item(sel);
+    if (r < top) top = r;
+    if (r >= top + MAXVIS) top = r - MAXVIS + 1;
+    if (top < 0) top = 0;
+}
+static int wrap_step(int v, int lo, int hi, int dir) { v += dir * 5; if (v > hi) v = lo; if (v < lo) v = hi; return v; }
+
 static void value_text(int i, char* out, size_t n) {
     switch (i) {
-    case 0: snprintf(out, n, "%dx  (%dx%d)", g_set.scale, 640 * g_set.scale, 528 * g_set.scale); break;
-    case 1: if (g_set.aniso) snprintf(out, n, "%dx", g_set.aniso); else snprintf(out, n, "Désactivé"); break;
-    case 2: snprintf(out, n, "%s", g_set.fullscreen ? "Oui" : "Non"); break;
-    case 3: snprintf(out, n, "%s", g_set.limit60 ? "Oui" : "Non (cadence libre)"); break;
-    case 4: snprintf(out, n, "%d %%", g_set.volume); break;
-    case 5: snprintf(out, n, "%s", g_set.mute ? "Oui" : "Non"); break;
-    case 6: snprintf(out, n, "%s", g_set.reverb ? "Oui" : "Non (moins de CPU)"); break;
-    case 7: snprintf(out, n, "%s", g_set.show_fps ? "Oui" : "Non"); break;
-    case 8: snprintf(out, n, "%s%s", g_set.widescreen ? "Oui" : "Non", g_set.widescreen != g_widescreen ? " (au prochain lancement)" : ""); break;   /* le jeu ne lit le format qu'au démarrage */
-    case 9: { static const char* nm[3] = { "Bilinéaire", "AMD FSR 1", "NVIDIA NIS" }; snprintf(out, n, "%s", nm[g_set.upscale]); } break;
-    case 10: { static const char* nm[5] = { "Maximale", "Forte", "Moyenne", "Faible", "Minimale" }; snprintf(out, n, "%s", nm[g_set.sharp]); } break;
-    case 11: { static const char* nm[7] = { "Japonais", "Anglais", "Allemand", "Français", "Espagnol", "Italien", "Néerlandais" };   /* le jeu ne lit la langue qu'au démarrage */
+    case I_SCALE: snprintf(out, n, "%dx  (%dx%d)", g_set.scale, 640 * g_set.scale, 528 * g_set.scale); break;
+    case I_ANISO: if (g_set.aniso) snprintf(out, n, "%dx", g_set.aniso); else snprintf(out, n, "Désactivé"); break;
+    case I_UPSCALE: { static const char* nm[3] = { "Bilinéaire", "AMD FSR 1", "NVIDIA NIS" }; snprintf(out, n, "%s", nm[g_set.upscale]); } break;
+    case I_SHARP: { static const char* nm[5] = { "Maximale", "Forte", "Moyenne", "Faible", "Minimale" }; snprintf(out, n, "%s", nm[g_set.sharp]); } break;
+    case I_PIXF: snprintf(out, n, "%s", g_set.pixfilter ? "Oui" : "Non"); break;
+    case I_FULL: snprintf(out, n, "%s", g_set.fullscreen ? "Oui" : "Non"); break;
+    case I_ASPECT: { static const char* nm[3] = { "Format conservé", "Étiré", "Pixels entiers" }; snprintf(out, n, "%s", nm[g_set.aspect]); } break;
+    case I_VSYNC: snprintf(out, n, "%s", g_set.vsync ? "Oui" : "Non"); break;
+    case I_WIDE: snprintf(out, n, "%s%s", g_set.widescreen ? "Oui" : "Non", g_set.widescreen != g_widescreen ? " (au prochain lancement)" : ""); break;   /* le jeu ne lit le format qu'au démarrage */
+    case I_OSCUR: snprintf(out, n, "%s", g_set.oscursor ? "Oui" : "Non"); break;
+    case I_LIMIT: snprintf(out, n, "%s", g_set.limit60 ? "Oui" : "Non (cadence libre)"); break;
+    case I_FPS: snprintf(out, n, "%s", g_set.show_fps ? "Oui" : "Non"); break;
+    case I_BRIGHT: snprintf(out, n, "%d %%", g_set.bright); break;
+    case I_CONTRAST: snprintf(out, n, "%d %%", g_set.contrast); break;
+    case I_SATUR: snprintf(out, n, "%d %%", g_set.satur); break;
+    case I_GAMMA: snprintf(out, n, "%d %%", g_set.gamma); break;
+    case I_VOL: snprintf(out, n, "%d %%", g_set.volume); break;
+    case I_MUTE: snprintf(out, n, "%s", g_set.mute ? "Oui" : "Non"); break;
+    case I_REV: snprintf(out, n, "%s", g_set.reverb ? "Oui" : "Non (moins de CPU)"); break;
+    case I_SND: { static const char* nm[3] = { "Mono", "Stéréo", "Surround" }; snprintf(out, n, "%s%s", nm[g_set.soundmode], g_set.soundmode != g_sys_soundmode ? " (au prochain lancement)" : ""); } break;
+    case I_LANG: { static const char* nm[7] = { "Japonais", "Anglais", "Allemand", "Français", "Espagnol", "Italien", "Néerlandais" };   /* le jeu ne lit la langue qu'au démarrage */
                snprintf(out, n, "%s%s", nm[g_set.language], g_set.language != g_sys_language ? " (au prochain lancement)" : ""); } break;
-    case 12: { static const char* nm[3] = { "Mono", "Stéréo", "Surround" }; snprintf(out, n, "%s%s", nm[g_set.soundmode], g_set.soundmode != g_sys_soundmode ? " (au prochain lancement)" : ""); } break;
-    case 13: if (!g_set.clock) snprintf(out, n, "Horloge du PC");
+    case I_CLOCK: if (!g_set.clock) snprintf(out, n, "Horloge du PC");
              else { long long c = g_set.clock; snprintf(out, n, "%02d/%02d/%04d %02d:%02d (lanceur)", (int)(c / 10000 % 100), (int)(c / 1000000 % 100), (int)(c / 100000000), (int)(c / 100 % 100), (int)(c % 100));   /* JJ/MM/AAAA HH:MM */ } break;
-    case 14: snprintf(out, n, "%s", g_set.vsync ? "Oui" : "Non"); break;
-    case 15: { static const char* nm[3] = { "Format conservé", "Étiré", "Pixels entiers" }; snprintf(out, n, "%s", nm[g_set.aspect]); } break;
-    case 16: snprintf(out, n, "%s", g_set.oscursor ? "Oui" : "Non"); break;
-    case 17: snprintf(out, n, "%s", g_set.priority ? "Oui" : "Non"); break;
-    case 18: snprintf(out, n, "%s", g_set.bgpause ? "Oui" : "Non"); break;
+    case I_PRIO: snprintf(out, n, "%s", g_set.priority ? "Oui" : "Non"); break;
+    case I_BGPAUSE: snprintf(out, n, "%s", g_set.bgpause ? "Oui" : "Non"); break;
     default: out[0] = 0;
     }
 }
 
 static void close_menu(void) { g_menu_open = 0; g_paused = 0; g_input_blocked = 2; show_help = 0; settings_save(); }   /* 2 : le jeu reste sourd jusqu'au relâchement des touches (sinon Échap ouvrirait le menu HOME) */
-static void open_menu(void) { g_menu_open = 1; g_paused = 1; g_input_blocked = 1; sel = 0; show_help = 0; }
+static void open_menu(void) { g_menu_open = 1; g_paused = 1; g_input_blocked = 1; sel = 0; show_help = 0; top = 0; layout_build(); ensure_visible(); }
 void menu_toggle(void) { if (g_menu_open) close_menu(); else open_menu(); }
 
 static void change(int i, int dir) {
     int k;
     switch (i) {
-    case 0: for (k = 0; k < 7 && scales[k] != g_set.scale; k++); k = (k + dir + 7) % 7; g_set.scale = scales[k]; break;
-    case 1: for (k = 0; k < 5 && anisos[k] != g_set.aniso; k++); k = (k + dir + 5) % 5; g_set.aniso = anisos[k]; break;
-    case 2: g_set.fullscreen = !g_set.fullscreen; break;
-    case 3: g_set.limit60 = !g_set.limit60; break;
-    case 4: g_set.volume += dir * 10; if (g_set.volume < 0) g_set.volume = 0; if (g_set.volume > 100) g_set.volume = 100; break;
-    case 5: g_set.mute = !g_set.mute; break;
-    case 6: g_set.reverb = !g_set.reverb; break;
-    case 7: g_set.show_fps = !g_set.show_fps; break;
-    case 8: g_set.widescreen = !g_set.widescreen; break;
-    case 9: g_set.upscale = (g_set.upscale + (dir < 0 ? 2 : 1)) % 3; break;
-    case 10: g_set.sharp = (g_set.sharp + (dir < 0 ? 4 : 1)) % 5; break;
-    case 11: g_set.language = (g_set.language - 1 + (dir < 0 ? 5 : 1)) % 6 + 1; break;   /* 1 à 6 (le japonais n'existe pas sur ce disque) */
-    case 12: g_set.soundmode = (g_set.soundmode + (dir < 0 ? 2 : 1)) % 3; break;
-    case 13: g_set.clock = 0; break;   /* une date fixée se règle dans le lanceur ; ici : revenir à l'horloge du PC */
-    case 14: g_set.vsync = !g_set.vsync; break;
-    case 15: g_set.aspect = (g_set.aspect + (dir < 0 ? 2 : 1)) % 3; break;
-    case 16: g_set.oscursor = !g_set.oscursor; break;
-    case 17: g_set.priority = !g_set.priority; break;
-    case 18: g_set.bgpause = !g_set.bgpause; break;
+    case I_SCALE: for (k = 0; k < 7 && scales[k] != g_set.scale; k++); k = (k + dir + 7) % 7; g_set.scale = scales[k]; break;
+    case I_ANISO: for (k = 0; k < 5 && anisos[k] != g_set.aniso; k++); k = (k + dir + 5) % 5; g_set.aniso = anisos[k]; break;
+    case I_UPSCALE: g_set.upscale = (g_set.upscale + (dir < 0 ? 2 : 1)) % 3; break;
+    case I_SHARP: g_set.sharp = (g_set.sharp + (dir < 0 ? 4 : 1)) % 5; break;
+    case I_PIXF: g_set.pixfilter = !g_set.pixfilter; break;
+    case I_FULL: g_set.fullscreen = !g_set.fullscreen; break;
+    case I_ASPECT: g_set.aspect = (g_set.aspect + (dir < 0 ? 2 : 1)) % 3; break;
+    case I_VSYNC: g_set.vsync = !g_set.vsync; break;
+    case I_WIDE: g_set.widescreen = !g_set.widescreen; break;
+    case I_OSCUR: g_set.oscursor = !g_set.oscursor; break;
+    case I_LIMIT: g_set.limit60 = !g_set.limit60; break;
+    case I_FPS: g_set.show_fps = !g_set.show_fps; break;
+    case I_BRIGHT: g_set.bright = wrap_step(g_set.bright, 50, 150, dir); break;
+    case I_CONTRAST: g_set.contrast = wrap_step(g_set.contrast, 50, 150, dir); break;
+    case I_SATUR: g_set.satur = wrap_step(g_set.satur, 0, 200, dir); break;
+    case I_GAMMA: g_set.gamma = wrap_step(g_set.gamma, 50, 200, dir); break;
+    case I_VOL: g_set.volume += dir * 10; if (g_set.volume < 0) g_set.volume = 0; if (g_set.volume > 100) g_set.volume = 100; break;
+    case I_MUTE: g_set.mute = !g_set.mute; break;
+    case I_REV: g_set.reverb = !g_set.reverb; break;
+    case I_SND: g_set.soundmode = (g_set.soundmode + (dir < 0 ? 2 : 1)) % 3; break;
+    case I_LANG: g_set.language = (g_set.language - 1 + (dir < 0 ? 5 : 1)) % 6 + 1; break;   /* 1 à 6 (le japonais n'existe pas sur ce disque) */
+    case I_CLOCK: g_set.clock = 0; break;   /* une date fixée se règle dans le lanceur ; ici : revenir à l'horloge du PC */
+    case I_PRIO: g_set.priority = !g_set.priority; break;
+    case I_BGPAUSE: g_set.bgpause = !g_set.bgpause; break;
     default: return;
     }
     settings_apply(0);
@@ -270,11 +319,11 @@ static void change(int i, int dir) {
 static void activate(int i, int dir) {
     if (items[i].kind == K_CHOICE) { change(i, dir); return; }
     switch (i) {
-    case 19: close_menu(); platform_request_screenshot(); break;
-    case 20: show_help = !show_help; break;
-    case 21: { Settings d = { 1, 0, 0, 1, 100, 0, 0, 1, 0, 0, 2, 3, 1, 0, 0, 0, 0, 0, 0, 100, 100, 100, 100, 0 }; d.show_fps = g_set.show_fps; d.language = g_set.language; d.clock = g_set.clock; g_set = d; settings_apply(0); settings_save(); } break;   /* la langue et la date de la console sont conservées */
-    case 22: close_menu(); break;
-    case 23: close_menu(); sched_quit(); break;
+    case A_CAPTURE: close_menu(); platform_request_screenshot(); break;
+    case A_HELP: show_help = !show_help; break;
+    case A_DEFAULTS: { Settings d = { 1, 0, 0, 1, 100, 0, 0, 1, 0, 0, 2, 3, 1, 0, 0, 0, 0, 0, 0, 100, 100, 100, 100, 0 }; d.show_fps = g_set.show_fps; d.language = g_set.language; d.clock = g_set.clock; g_set = d; settings_apply(0); settings_save(); } break;   /* la langue et la date de la console sont conservées */
+    case A_RESUME: close_menu(); break;
+    case A_QUIT: close_menu(); sched_quit(); break;
     }
 }
 
@@ -288,10 +337,17 @@ static int key_edge(int vk, int repeat) {   /* appui + répétition automatique 
     return 0;
 }
 
+/* Ligne du panneau -> réglage (en tenant compte des en-têtes et du défilement), -1 si rien. */
+static int item_at_row(int row) {
+    int r = top + row;
+    if (row < 0 || r >= lay_n || lay_kind[r] == K_HEAD) return -1;
+    return lay_item[r];
+}
+
 static void menu_input(int w, int h, float sc, float ox, float oy) {
-    int moved = 0;
-    if (key_edge(0x26, 1)) { sel = (sel + NITEMS - 1) % NITEMS; moved = 1; }
-    if (key_edge(0x28, 1)) { sel = (sel + 1) % NITEMS; moved = 1; }
+    if (key_edge(0x26, 1)) sel = (sel + NITEMS - 1) % NITEMS;
+    if (key_edge(0x28, 1)) sel = (sel + 1) % NITEMS;
+    ensure_visible();
     if (key_edge(0x25, 1)) activate(sel, -1);
     if (key_edge(0x27, 1)) activate(sel, 1);
     if (key_edge(0x0D, 0) || key_edge(0x20, 0)) activate(sel, 1);
@@ -299,8 +355,8 @@ static void menu_input(int w, int h, float sc, float ox, float oy) {
     unsigned short pb = 0;
     if (input_pad0_raw(&pb)) {
         unsigned short e = (unsigned short)(pb & ~pad_prev);
-        if (e & 0x0001) { sel = (sel + NITEMS - 1) % NITEMS; moved = 1; }
-        if (e & 0x0002) { sel = (sel + 1) % NITEMS; moved = 1; }
+        if (e & 0x0001) { sel = (sel + NITEMS - 1) % NITEMS; ensure_visible(); }
+        if (e & 0x0002) { sel = (sel + 1) % NITEMS; ensure_visible(); }
         if (e & 0x0004) activate(sel, -1);
         if (e & 0x0008) activate(sel, 1);
         if (e & 0x1000) activate(sel, 1);
@@ -312,14 +368,15 @@ static void menu_input(int w, int h, float sc, float ox, float oy) {
         float vx = (mx - ox) / sc, vy = (my - oy) / sc;
         static int lmx = -1, lmy = -1;
         int row = (int)((vy - ROW0) / ROWH);
-        if ((mx != lmx || my != lmy) && vx > PX0 && vx < PX0 + PW && row >= 0 && row < NITEMS && !show_help) sel = row;
+        int it = (vx > PX0 && vx < PX0 + PW && row >= 0 && row < MAXVIS) ? item_at_row(row) : -1;
+        if ((mx != lmx || my != lmy) && it >= 0 && !show_help) { sel = it; ensure_visible(); }
         lmx = mx; lmy = my;
-        if (platform_latch[1]) { platform_latch[1] = 0; if (vx > PX0 && vx < PX0 + PW && row >= 0 && row < NITEMS && !show_help) { sel = row; activate(sel, 1); } else if (show_help) show_help = 0; }
-        if (platform_latch[2]) { platform_latch[2] = 0; if (vx > PX0 && vx < PX0 + PW && row >= 0 && row < NITEMS) { sel = row; activate(sel, -1); } else close_menu(); }
+        if (platform_latch[1]) { platform_latch[1] = 0; if (it >= 0 && !show_help) { sel = it; activate(sel, 1); } else if (show_help) show_help = 0; }
+        if (platform_latch[2]) { platform_latch[2] = 0; if (it >= 0) { sel = it; activate(sel, -1); } else close_menu(); }
         int wh = platform_wheel_take();
-        if (wh) { sel = (sel - wh + NITEMS * 8) % NITEMS; moved = 1; }
+        if (wh) { sel = (sel - wh + NITEMS * 8) % NITEMS; ensure_visible(); }
     }
-    (void)moved; (void)w; (void)h;
+    (void)w; (void)h;
 }
 
 static void draw_menu(float sc, float ox, float oy, int w, int h) {
@@ -328,30 +385,45 @@ static void draw_menu(float sc, float ox, float oy, int w, int h) {
     rect(PX0, 30, PW, 670, 0x1D2029F2);
     rect(PX0, 30, PW, 6, 0xFFCB05FF);
     text(PX0 + 32, 46, "Réglages", 36, 0xFFCB05FF);
-    text(PX0 + 32, 94, "Haut/Bas : choisir  |  Gauche/Droite : modifier  |  F1 / Échap : fermer", 17, 0x8B90A0FF);
-    for (int i = 0; i < NITEMS; i++) {
-        float y = ROW0 + i * ROWH;
-        if (i == sel) rect(PX0 + 16, y, PW - 32, ROWH - 2, 0x3B5BA7FF);
-        text(PX0 + 40, y, items[i].label, 17, i == sel ? 0xFFFFFFFF : 0xE8EAF0FF);   /* 24 px : 14 lignes tiennent dans le panneau */
-        if (items[i].kind == K_CHOICE) {
-            char v[64]; value_text(i, v, sizeof v);
-            char b[96]; snprintf(b, sizeof b, "< %s >", v);   /* flèches en ASCII : la police Latin-1 n'a pas ◄ ► */
-            text(PX0 + PW - 40 - text_w(b, 17), y, b, 17, i == sel ? 0xFFCB05FF : 0xC8CCD8FF);
+    text(PX0 + 32, 94, "Haut/Bas : choisir  |  Gauche/Droite : modifier  |  Souris : cliquer  |  F1 / Échap : fermer", 16, 0x8B90A0FF);
+    int r_end = top + MAXVIS; if (r_end > lay_n) r_end = lay_n;
+    for (int r = top; r < r_end; r++) {
+        float y = ROW0 + (r - top) * ROWH;
+        if (lay_kind[r] == K_HEAD) {
+            rect(PX0 + 16, y + 3, 3, ROWH - 8, 0xFFCB05FF);
+            text(PX0 + 30, y + 1, section_names[lay_item[r]], 15, 0xFFCB05FF);
+        } else {
+            int i = lay_item[r];
+            if (i == sel) { rect(PX0 + 16, y, PW - 32, ROWH - 2, 0x3B5BA7FF); rect(PX0 + 16, y, 3, ROWH - 2, 0xFFCB05FF); }
+            text(PX0 + 40, y, items[i].label, 17, i == sel ? 0xFFFFFFFF : 0xE8EAF0FF);
+            if (items[i].kind == K_CHOICE) {
+                char v[64]; value_text(i, v, sizeof v);
+                char b[96]; snprintf(b, sizeof b, "< %s >", v);   /* flèches en ASCII : la police Latin-1 n'a pas ◄ ► */
+                float bw = text_w(b, 17);
+                rect(PX0 + PW - 32 - bw - 16, y + 2, bw + 16, ROWH - 6, i == sel ? 0x2A3350FF : 0x232838FF);
+                text(PX0 + PW - 32 - bw - 8, y, b, 17, i == sel ? 0xFFCB05FF : 0xC8CCD8FF);
+            }
         }
     }
-    text(PX0 + 32, 672, "Changements appliqués immédiatement et enregistrés (pbr-settings.cfg).", 16, 0x8B90A0FF);
+    if (lay_n > MAXVIS) {   /* indicateur de défilement */
+        float fh = 660.0f / lay_n, fy = 124.0f + top * fh;
+        rect(PX0 + PW - 6, 124, 3, 660, 0x333950FF);
+        rect(PX0 + PW - 6, fy, 3, fh * MAXVIS > 8 ? fh * MAXVIS : 8, 0xFFCB05FF);
+    }
+    text(PX0 + 32, 676, "Changements appliqués immédiatement et enregistrés (pbr-settings.cfg).", 15, 0x8B90A0FF);
     if (show_help) {
         rect(PX0, 40, PW, 640, 0x14161CFF); rect(PX0, 40, PW, 6, 0xFFCB05FF);
         text(PX0 + 32, 62, "Commandes", 40, 0xFFCB05FF);
         static const char* lines[] = {
             "Souris : pointeur = viseur, clic gauche = A, clic droit = B",
+            "Souris dans ce menu : survoler = choisir, clic = modifier",
             "Clavier : Entrée / Espace = A,  Retour arrière / X = B",
             "Flèches ou ZQSD = croix,  1 / 2,  + / - (ou P / M)",
             "Échap ou Tab = HOME,  F11 ou Alt+Entrée = plein écran",
             "Manettes XInput 1 à 4 = joueurs 1 à 4 (stick droit = pointeur)",
             "Menu : F1, ou Retour + Démarrer sur la manette 1",
             "Cliquez ou appuyez sur Échap pour fermer cette aide." };
-        for (int i = 0; i < 7; i++) text(PX0 + 40, 140.0f + i * 56.0f, lines[i], 22, i == 6 ? 0x8B90A0FF : 0xE8EAF0FF);
+        for (int i = 0; i < 8; i++) text(PX0 + 40, 130.0f + i * 52.0f, lines[i], 21, i == 7 ? 0x8B90A0FF : 0xE8EAF0FF);
     }
 }
 
@@ -398,7 +470,7 @@ void menu_present(int w, int h) {
     float ox = (w - 1280.0f * sc) * 0.5f, oy = (h - 720.0f * sc) * 0.5f;
     if (g_menu_open) menu_input(w, h, sc, ox, oy);
     vn = 0;
-    if (g_menu_open) draw_menu(sc, ox, oy, w, h);
+    if (g_menu_open) { if (!lay_n) layout_build(); ensure_visible(); draw_menu(sc, ox, oy, w, h); }
     if (g_bg_paused && !g_menu_open) { const char* m = "Pause : cliquez dans la fenêtre pour reprendre"; float tw = text_w(m, 26); rect(640 - tw / 2 - 20, 330, tw + 40, 52, 0x000000C0); text(640 - tw / 2, 342, m, 26, 0xFFCB05FF); }   /* pause hors de la fenêtre (réglage) : pas un gel */
     if (fps_on) { char b[32]; snprintf(b, sizeof b, "%d i/s", fps_shown); rect(8, 8, text_w(b, 24) + 20, 36, 0x000000B0); text(18, 12, b, 24, 0x7BD88FFF); }
     if (!vn) return;

@@ -7,6 +7,8 @@
 3. **Build** — `python -m recomp.build --opt=-O2 [--arch v3] [--pgo gen|use]` compiles the generated code with the runtime in `recomp/runtime/` (MinGW-w64, statically linked). `v3` targets x86-64-v3 (AVX2).
 4. **Run** — `build/recomp/pbr_recomp_v3.exe --dol <disc>/sys/main.dol --files <disc>/files`.
 
+5. **Launcher** — `launcher/pbr_launcher.pyw` (Tk) is packaged as `PBR-Launcher.exe` by `launcher/package.py`: a plain native Win32 executable (MinGW, `launcher/launcher_main.c`, ~160 KB, version info + icon) that embeds CPython 3.13 — `python313.dll` next to the exe, `runtime\DLLs` (extensions), `runtime\Lib` (standard library), `runtime\_tcl_data` / `_tk_data` / `tcl8` (Tcl/Tk) — and runs `launcher\pbr_launcher.pyw` from the package (`sys.frozen`). No self-extracting packer is used, so heuristic antivirus engines do not flag it (PyInstaller builds were flagged by Bkav Pro / Panda).
+
 ## Runtime (`recomp/runtime/`)
 
 | File | Role |

@@ -18,6 +18,10 @@ Licensed under the MIT License (the original notice is kept in the generated fil
 
 Function names and addresses come from `symbols.txt` of [pbr-ret/pbr-decomp](https://github.com/pbr-ret/pbr-decomp); the file is downloaded at build time and is not included here.
 
+## CPython (embedded in the release launcher)
+
+The release `PBR-Launcher.exe` is a small native stub (`launcher/launcher_main.c`, MinGW) that embeds CPython 3.13: `python313.dll` ships next to the exe and the standard library / extension modules / Tcl-Tk data ship in `runtime\\` (`runtime\\DLLs`, `runtime\\Lib`, `runtime\\_tcl_data`, `runtime\\_tk_data`, `runtime\\tcl8`). CPython is PSF-licensed; its license text ships as `runtime\\PYTHON-LICENSE.txt`.
+
 ## MIT License text
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:

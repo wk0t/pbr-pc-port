@@ -5,7 +5,7 @@ Ce dépôt ne contient **aucun** contenu du jeu. Le code C recompilé et l'exéc
 ## Méthode simple : le lanceur
 
 ```powershell
-python launcher\pbr_launcher.pyw          # ou Lancer.bat, ou PBR-Launcher.exe (voir launcher\package.bat)
+python launcher\pbr_launcher.pyw          # ou Lancer.bat, ou PBR-Launcher.exe (voir launcher\package.py)
 ```
 
 1. Choisissez l'image de VOTRE disque (ISO, RVZ, WIA, GCZ, WBFS, ou un dossier déjà extrait contenant `sys` et `files`). Version européenne RPBP01.
@@ -66,7 +66,7 @@ Les valeurs par défaut viennent de `pbr-settings.cfg` (répertoire courant) ; l
 
 ## Menu en jeu
 
-`F1` (ou Retour + Démarrer sur la manette 1) ouvre le menu : résolution interne, filtrage anisotrope, plein écran, limiteur 60 i/s, volume, son coupé, réverbération audio (à désactiver pour économiser du CPU), compteur d'images, capture d'écran, aide des commandes, réglages par défaut, quitter. Le jeu est en pause tant que le menu est ouvert ; les changements sont appliqués immédiatement et enregistrés.
+`F1` (ou Retour + Démarrer sur la manette 1) ouvre le menu, organisé en sections (Rendu / Affichage / Image / Son / Console Wii / Système / Actions) avec défilement : résolution interne, filtrage anisotrope, mise à l'échelle (FSR/NIS) et netteté, mise à l'échelle nette, plein écran, format d'affichage, synchro verticale, écran large, curseur Windows, limiteur 60 i/s, compteur d'images, luminosité/contraste/saturation/gamma, volume, son coupé, réverbération audio (à désactiver pour économiser du CPU), son/mon/langue/horloge de la console, priorité haute, pause hors de la fenêtre, capture d'écran, aide des commandes, réglages par défaut, reprendre, quitter. Le jeu est en pause tant que le menu est ouvert ; les changements sont appliqués immédiatement et enregistrés.
 
 ## Commandes
 
@@ -78,4 +78,4 @@ Voir `docs/progress-static-recomp.md` : `--det` + `--auto` (scénarios reproduct
 
 ## Publication du dépôt
 
-À publier : le code (`recomp/`, `launcher/`, `docs/`, `README.md`, `Lancer.bat`). À ne jamais publier : `build/` (code C et exécutables dérivés du disque), `game/` et `research/` (disque extrait, projet amont), `launcher/common-key.txt`, `pbr-settings.cfg`, les captures. Les miniatures 128x96 de `recomp/tools/refs/` sont des extraits d'écrans du jeu servant aux scénarios de test (`IMG` de `--auto`) : elles ne sont pas nécessaires aux utilisateurs ; les retirer du dépôt public (ou les régénérer avec `recomp/tools/mkref.py` depuis sa propre image) est préférable. `PBR-Launcher.exe` (PyInstaller, `launcher/package.bat`) ne contient rien du jeu et peut être joint à une publication.
+À publier : le code (`recomp/`, `launcher/`, `docs/`, `README.md`, `Lancer.bat`). À ne jamais publier : `build/` (code C et exécutables dérivés du disque), `game/` et `research/` (disque extrait, projet amont), `launcher/common-key.txt`, `pbr-settings.cfg`, les captures. Les miniatures 128x96 de `recomp/tools/refs/` sont des extraits d'écrans du jeu servant aux scénarios de test (`IMG` de `--auto`) : elles ne sont pas nécessaires aux utilisateurs ; les retirer du dépôt public (ou les régénérer avec `recomp/tools/mkref.py` depuis sa propre image) est préférable. `PBR-Launcher.exe` (exécutable Win32 natif MinGW embarquant CPython, construit par `launcher/package.py` : `python313.dll` à côté de l'exe, bibliothèques dans `runtime\`) ne contient rien du jeu et peut être joint à une publication ; construit ainsi, il n'est pas signalé par les antivirus heuristiques (faux positifs des packeurs auto-extractibles).

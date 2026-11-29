@@ -11,5 +11,8 @@ launcher/config.json
 launcher/common-key.txt
 recomp/tools/refs/
 PBR-Launcher.exe
+python313.dll
+ucrtbase.dll
+VCRUNTIME140.dll
 runtime/
 mods/
