@@ -56,7 +56,7 @@ PGO_MARK = os.path.join(BUILD_DIR, "pgo-ok.txt")   # présent : l'exécutable en
 DEFAULT_SETTINGS = {"scale": 1, "aniso": 0, "fullscreen": 0, "limit60": 1, "volume": 100, "mute": 0, "fps": 0, "reverb": 1, "widescreen": 0, "upscale": 0, "sharp": 2,
                     "language": 3, "soundmode": 1, "clock": 0,
                     "vsync": 0, "aspect": 0, "oscursor": 0, "priority": 0, "bgpause": 0,
-                    "bright": 100, "contrast": 100, "satur": 100, "gamma": 100, "pixfilter": 0}   # console Wii : langue (SCGetLanguage), son (SCGetSoundMode), date AAAAMMJJHHMM (0 = horloge du PC)
+                    "bright": 100, "contrast": 100, "satur": 100, "gamma": 100, "pixfilter": 0, "aa": 0}   # console Wii : langue (SCGetLanguage), son (SCGetSoundMode), date AAAAMMJJHHMM (0 = horloge du PC) ; aa : antialiasage FXAA (0 off, 1 on, 2 fort)
 
 
 class PrepareError(Exception):

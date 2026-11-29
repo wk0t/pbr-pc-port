@@ -47,6 +47,7 @@ Click **PLAY** [JOUER]. The launcher minimises itself while you play (can be dis
 | --- | --- |
 | Internal resolution | Renders the 3D scene at 1× to 8× the Wii resolution (480p to 4K and beyond). Higher = sharper, needs a stronger GPU. |
 | Anisotropic filtering | Sharper textures at grazing angles (2× to 16×). |
+| Antialiasing (FXAA) | Smooths 3D edges as a post-process, like a PC game's anti-aliasing (off / on / strong). |
 | Upscaling | How the image is enlarged to the window: bilinear, AMD FSR 1 or NVIDIA Image Scaling (NIS). FSR/NIS only act when the window is larger than the internal resolution. DLSS is impossible (proprietary API, no OpenGL). |
 | Sharpness (FSR / NIS) | Strength of the sharpening pass. |
 | Window size | Size of the game window in windowed mode: presets or a custom width × height. |
@@ -87,7 +88,7 @@ Back up your save to a dated zip, restore a backup, or import a Dolphin save fol
 
 ## 6. In-game menu (F1)
 
-F1 (or Back + Start on a gamepad) opens a menu over the paused game, grouped in sections (Rendering / Display / Image / Sound / Wii console / System / Actions) with scrolling: resolution, filtering, upscaling, sharpness, sharp scaling, fullscreen, display format, vsync, widescreen, Windows cursor, 60 fps limit, frame counter, **brightness, contrast, saturation, gamma**, volume, mute, reverb, console sound, console language and clock, priority, background pause, plus screenshot, help, default settings, resume and quit. Changes apply immediately and are saved to `pbr-settings.cfg`, shared with the launcher.
+F1 (or Back + Start on a gamepad) opens a menu over the paused game, grouped in sections (Rendering / Display / Image / Sound / Wii console / System / Actions) with scrolling: resolution, filtering, upscaling, sharpness, sharp scaling, FXAA antialiasing, fullscreen, display format, vsync, widescreen, Windows cursor, 60 fps limit, frame counter, **brightness, contrast, saturation, gamma**, volume, mute, reverb, console sound, console language and clock, priority, background pause, plus screenshot, help, default settings, resume and quit. Changes apply immediately and are saved to `pbr-settings.cfg`, shared with the launcher.
 
 ## 7. Controls
 

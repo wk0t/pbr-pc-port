@@ -47,6 +47,7 @@ Cliquez sur **JOUER**. Le lanceur se réduit pendant la partie (désactivable da
 | --- | --- |
 | Résolution interne | Rendu 3D de 1× à 8× la résolution de la Wii (de 480p à la 4K et au-delà). Plus haut = plus net, demande une carte plus puissante. |
 | Filtrage anisotrope | Textures plus nettes vues de biais (2× à 16×). |
+| Antialiasage (FXAA) | Lisse les contours du rendu 3D en post-traitement, comme l'anti-crénelage d'un jeu PC (désactivé / activé / fort). |
 | Mise à l'échelle | Agrandissement de l'image vers la fenêtre : bilinéaire, AMD FSR 1 ou NVIDIA Image Scaling (NIS). FSR/NIS n'agissent que si la fenêtre est plus grande que la résolution interne. DLSS est impossible (API propriétaire, pas d'OpenGL). |
 | Netteté (FSR / NIS) | Force de la passe d'affinage. |
 | Taille de la fenêtre | Taille de la fenêtre en mode fenêtré : préréglages ou largeur × hauteur personnalisée. |
@@ -87,7 +88,7 @@ Copie datée de votre sauvegarde en zip, restauration d'une copie, ou importatio
 
 ## 6. Menu en jeu (F1)
 
-F1 (ou Back + Start à la manette) ouvre un menu sur le jeu en pause, organisé en sections (Rendu / Affichage / Image / Son / Console Wii / Système / Actions) avec défilement : résolution, filtrage, mise à l'échelle, netteté, mise à l'échelle nette, plein écran, format d'affichage, synchronisation verticale, écran large, curseur Windows, limite à 60 images/s, compteur d'images, **luminosité, contraste, saturation, gamma**, volume, son coupé, réverbération, son de la console, langue et horloge de la console, priorité, pause hors de la fenêtre, puis capture d'écran, aide, réglages par défaut, reprendre et quitter. Tout s'applique immédiatement et est enregistré dans `pbr-settings.cfg`, partagé avec le lanceur.
+F1 (ou Back + Start à la manette) ouvre un menu sur le jeu en pause, organisé en sections (Rendu / Affichage / Image / Son / Console Wii / Système / Actions) avec défilement : résolution, filtrage, mise à l'échelle, netteté, mise à l'échelle nette, antialiasage FXAA, plein écran, format d'affichage, synchronisation verticale, écran large, curseur Windows, limite à 60 images/s, compteur d'images, **luminosité, contraste, saturation, gamma**, volume, son coupé, réverbération, son de la console, langue et horloge de la console, priorité, pause hors de la fenêtre, puis capture d'écran, aide, réglages par défaut, reprendre et quitter. Tout s'applique immédiatement et est enregistré dans `pbr-settings.cfg`, partagé avec le lanceur.
 
 ## 7. Commandes
 

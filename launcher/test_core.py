@@ -35,9 +35,10 @@ class Tests(unittest.TestCase):
             core.save_settings(st)
             self.assertEqual(core.load_settings()["scale"], 3)
             self.assertEqual(core.load_settings()["volume"], 40)
-            st.update(widescreen=1)
+            st.update(widescreen=1, aa=2)
             core.save_settings(st)
             self.assertEqual(core.load_settings()["widescreen"], 1)   # clé lue par menu.c (écran large)
+            self.assertEqual(core.load_settings()["aa"], 2)   # clé lue par menu.c (FXAA)
             with open(core.SETTINGS, encoding="utf8") as f:
                 self.assertIn("scale=3", f.read())   # même format que menu.c
 

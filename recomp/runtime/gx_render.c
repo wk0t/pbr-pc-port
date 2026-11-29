@@ -2286,6 +2286,53 @@ static void color_post(int x0, int y0, int dw, int dh) {
     glDrawArrays(GL_TRIANGLES, 0, 3);
 }
 
+/* Antialiasage FXAA (post-traitement, comme un jeu PC) : relit la zone de l'image à l'écran et la réécrit en lissant les
+ * contours (détection de luma sur 4 voisins, mélange le long du contour). aa : 0 off, 1 activé, 2 fort. Lu à chaque image :
+ * modifiable en direct depuis le menu F1. Coûte une relecture + un dessin de plus, seulement si activé. */
+static void aa_post(int x0, int y0, int dw, int dh) {
+    extern Settings g_set;
+    if (g_set.aa <= 0) return;
+    static GLuint prog, tex, u_pix, u_str; static int tw, th;
+    if (!prog) {
+        const char* vs = "#version 330 core\nout vec2 v_uv;\nvoid main(){ vec2 p=vec2((gl_VertexID<<1)&2, gl_VertexID&2); v_uv=p; gl_Position=vec4(p*2.0-1.0,0.0,1.0); }\n";
+        const char* fs = "#version 330 core\nin vec2 v_uv; out vec4 o; uniform sampler2D u_tex; uniform vec2 u_pix; uniform float u_str;\n"
+                         "float lum(vec3 c){ return dot(c, vec3(0.299, 0.587, 0.114)); }\n"
+                         "void main(){ vec3 c=texture(u_tex,v_uv).rgb; float lC=lum(c);\n"
+                         " float lN=lum(texture(u_tex,v_uv+vec2(0.0,-u_pix.y)).rgb);\n"
+                         " float lS=lum(texture(u_tex,v_uv+vec2(0.0, u_pix.y)).rgb);\n"
+                         " float lW=lum(texture(u_tex,v_uv+vec2(-u_pix.x,0.0)).rgb);\n"
+                         " float lE=lum(texture(u_tex,v_uv+vec2( u_pix.x,0.0)).rgb);\n"
+                         " float lMin=min(lC,min(min(lN,lS),min(lW,lE))); float lMax=max(lC,max(max(lN,lS),max(lW,lE)));\n"
+                         " float range=lMax-lMin;\n"
+                         " if (range < max(0.0625, lMax*0.125)) { o=vec4(c,1.0); return; }\n"
+                         " vec2 off = (abs(lW-lE) > abs(lN-lS)) ? vec2(0.0, u_pix.y) : vec2(u_pix.x, 0.0);\n"
+                         " vec3 c1=texture(u_tex,v_uv-off).rgb; vec3 c2=texture(u_tex,v_uv+off).rgb;\n"
+                         " float b=clamp(range*6.0,0.0,1.0)*u_str;\n"
+                         " o=vec4(mix(c, mix(c1,c2,0.5), b), 1.0); }\n";
+        GLuint v = compile(GL_VERTEX_SHADER, vs), f = compile(GL_FRAGMENT_SHADER, fs);
+        prog = glCreateProgram(); glAttachShader(prog, v); glAttachShader(prog, f); glLinkProgram(prog);
+        u_pix = (GLuint)glGetUniformLocation(prog, "u_pix"); u_str = (GLuint)glGetUniformLocation(prog, "u_str");
+        glUseProgram(prog); glUniform1i(glGetUniformLocation(prog, "u_tex"), 0);
+        glGenTextures(1, &tex);
+    }
+    glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, tex);
+    if (tw != dw || th != dh) {
+        tw = dw; th = dh;
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, dw, dh, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, x0, y0, dw, dh);
+    glDisable(GL_SCISSOR_TEST); glDisable(GL_DEPTH_TEST); glDisable(GL_BLEND); glDisable(GL_CULL_FACE); glColorMask(1, 1, 1, 1);
+    glViewport(x0, y0, dw, dh);
+    glUseProgram(prog);
+    glUniform2f((GLint)u_pix, 1.0f / dw, 1.0f / dh);
+    glUniform1f((GLint)u_str, g_set.aa == 2 ? 1.0f : 0.6f);
+    glBindVertexArray(vao);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+}
+
 void gxr_blit_to_screen(int w, int h) {
     gl_sync();
     extern void platform_display_rect(int, int, int*, int*, int*, int*);
@@ -2294,7 +2341,7 @@ void gxr_blit_to_screen(int w, int h) {
     if (g_upscale && (dw > xfb_w * g_scale || dh > xfb_h * g_scale)) {
         glDisable(GL_SCISSOR_TEST); glDisable(GL_DEPTH_TEST); glDisable(GL_BLEND); glDisable(GL_CULL_FACE); glColorMask(1, 1, 1, 1);
         glActiveTexture(GL_TEXTURE0);
-        if (g_upscale == 1 ? fsr_present(x0, y0, dw, dh) : nis_present(x0, y0, dw, dh)) { color_post(x0, y0, dw, dh); frame_ready = 0; return; }
+        if (g_upscale == 1 ? fsr_present(x0, y0, dw, dh) : nis_present(x0, y0, dw, dh)) { color_post(x0, y0, dw, dh); aa_post(x0, y0, dw, dh); frame_ready = 0; return; }
     }
     /* Dessin d'un triangle plein écran texturé (plus fiable que glBlitFramebuffer vers le tampon par défaut). */
     static GLuint prog, u_scale;
@@ -2324,6 +2371,7 @@ void gxr_blit_to_screen(int w, int h) {
     glBindVertexArray(vao);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     color_post(x0, y0, dw, dh);
+    aa_post(x0, y0, dw, dh);
     frame_ready = 0;
 }
 

@@ -29,6 +29,7 @@ WINDOWS = [("1024 x 768", (1024, 768)), ("1280 x 960", (1280, 960)), ("1600 x 12
 SCALES = [("1x — natif (640x528)", 1), ("2x — HD", 2), ("3x — 1440p", 3), ("4x — 1920p (QHD+)", 4), ("5x — ~4K", 5), ("6x — 4K+ (très lourd)", 6), ("8x — extrême", 8)]
 UPSCALE = [("Bilinéaire (d'origine)", 0), ("AMD FSR 1 (EASU + RCAS)", 1), ("NVIDIA Image Scaling (NIS)", 2)]
 SHARP = [("Maximale", 0), ("Forte", 1), ("Moyenne", 2), ("Faible", 3), ("Minimale", 4)]
+AAS = [("Désactivé", 0), ("FXAA activé", 1), ("FXAA fort", 2)]
 ANISO = [("Désactivé (rendu d'origine)", 0), ("2x", 2), ("4x", 4), ("8x", 8), ("16x", 16)]
 LANGS = [("Anglais", 1), ("Allemand", 2), ("Français", 3), ("Espagnol", 4), ("Italien", 5), ("Néerlandais", 6)]
 SOUNDS = [("Mono", 0), ("Stéréo", 1), ("Surround", 2)]
@@ -260,8 +261,9 @@ class App(tk.Tk if tk else object):
         self.var_aniso = self._combo(a, 2, 0, "Filtrage anisotrope", ANISO, self.st["aniso"])
         self.var_up = self._combo(a, 3, 0, "Mise à l'échelle", UPSCALE, self.st.get("upscale", 0))
         self.var_sharp = self._combo(a, 4, 0, "Netteté (FSR / NIS)", SHARP, self.st.get("sharp", 2))
-        ttk.Label(a, text="La résolution interne agrandit le rendu 3D ; FSR (AMD) et NIS (NVIDIA) affinent l'image quand la fenêtre est plus grande que le rendu. DLSS n'est pas possible (API propriétaire, pas d'OpenGL).",
-                  style="Muted.TLabel", wraplength=780, justify="left").grid(row=5, column=0, columnspan=4, sticky="w", pady=(6, 0))
+        self.var_aa = self._combo(a, 5, 0, "Antialiasage (FXAA, post-traitement)", AAS, self.st.get("aa", 0))
+        ttk.Label(a, text="La résolution interne agrandit le rendu 3D ; FSR (AMD) et NIS (NVIDIA) affinent l'image quand la fenêtre est plus grande que le rendu. DLSS n'est pas possible (API propriétaire, pas d'OpenGL). Le FXAA lisse les contours après le rendu, comme l'anti-crénelage d'un jeu PC.",
+                  style="Muted.TLabel", wraplength=780, justify="left").grid(row=6, column=0, columnspan=4, sticky="w", pady=(6, 0))
         d = self._card(t, "Affichage")
         self.var_win = self._combo(d, 1, 0, "Taille de la fenêtre", WINDOWS, tuple(self.cfg["window"]), fallback=WINDOWS[-1][0])
         ttk.Label(d, text="largeur × hauteur si « Personnalisée… »", style="Muted.TLabel").grid(row=1, column=2, sticky="w", padx=(0, 4))
@@ -282,7 +284,7 @@ class App(tk.Tk if tk else object):
         ttk.Button(pb, text="Performance (petites configs)", command=lambda: self._preset("perf")).pack(side="left", padx=4)
         ttk.Button(pb, text="Équilibré", command=lambda: self._preset("equil")).pack(side="left", padx=4)
         ttk.Button(pb, text="Qualité max", command=lambda: self._preset("max")).pack(side="left", padx=4)
-        ttk.Label(d, text="« Performance » : rendu natif 1x, sans FSR/NIS ni anisotropie, réverbération off — pour les plus petites configurations.",
+        ttk.Label(d, text="« Performance » : rendu natif 1x, sans FSR/NIS ni anisotropie ni FXAA, réverbération off — pour les plus petites configurations.",
                   style="Muted.TLabel", wraplength=780, justify="left").grid(row=9, column=0, columnspan=4, sticky="w", pady=(6, 0))
 
         # --- Image
@@ -493,15 +495,16 @@ class App(tk.Tk if tk else object):
 
     def _preset(self, which):
         if which == "perf":
-            vals = dict(scale=1, aniso=0, up=0, sharp=2, lim=1, vsync=0, rev=0, fps=1)
+            vals = dict(scale=1, aniso=0, up=0, sharp=2, aa=0, lim=1, vsync=0, rev=0, fps=1)
         elif which == "equil":
-            vals = dict(scale=2, aniso=4, up=1, sharp=2, lim=1, vsync=1, rev=1, fps=0)
+            vals = dict(scale=2, aniso=4, up=1, sharp=2, aa=1, lim=1, vsync=1, rev=1, fps=0)
         else:
-            vals = dict(scale=4, aniso=16, up=1, sharp=1, lim=1, vsync=1, rev=1, fps=0)
+            vals = dict(scale=4, aniso=16, up=1, sharp=1, aa=2, lim=1, vsync=1, rev=1, fps=0)
         self.var_scale.set(next(n for n, v in SCALES if v == vals["scale"]))
         self.var_aniso.set(next(n for n, v in ANISO if v == vals["aniso"]))
         self.var_up.set(next(n for n, v in UPSCALE if v == vals["up"]))
         self.var_sharp.set(next(n for n, v in SHARP if v == vals["sharp"]))
+        self.var_aa.set(next(n for n, v in AAS if v == vals["aa"]))
         self.var_lim.set(bool(vals["lim"])); self.var_vsync.set(bool(vals["vsync"]))
         self.var_rev.set(bool(vals["rev"])); self.var_fps.set(bool(vals["fps"]))
         self._logline("Préréglage « %s » appliqué (enregistré au lancement)." % which)
@@ -580,7 +583,7 @@ class App(tk.Tk if tk else object):
                        reverb=int(self.var_rev.get()), widescreen=int(self.var_wide.get()), language=dict(LANGS)[self.var_lang.get()],
                        soundmode=dict(SOUNDS)[self.var_snd.get()], vsync=int(self.var_vsync.get()), aspect=dict(ASPECTS)[self.var_aspect.get()],
                        oscursor=int(self.var_oscur.get()), priority=int(self.var_prio.get()), bgpause=int(self.var_bgp.get()),
-                       pixfilter=int(self.var_pixf.get()), **{k: int(v.get()) for k, v in self.img_vars.items()})
+                       pixfilter=int(self.var_pixf.get()), aa=dict(AAS)[self.var_aa.get()], **{k: int(v.get()) for k, v in self.img_vars.items()})
         try:
             self.st["clock"] = parse_clock(self.var_clock.get())
         except ValueError:

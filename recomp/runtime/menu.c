@@ -64,6 +64,7 @@ void settings_load(void) {
         else if (!strcmp(line, "satur")) g_set.satur = v < 0 ? 0 : v > 200 ? 200 : v;
         else if (!strcmp(line, "gamma")) g_set.gamma = v < 50 ? 50 : v > 200 ? 200 : v;
         else if (!strcmp(line, "pixfilter")) g_set.pixfilter = v != 0;
+        else if (!strcmp(line, "aa")) g_set.aa = v < 0 ? 0 : v > 2 ? 2 : v;
         else if (!strcmp(line, "clock")) { long long c = strtoll(eq + 1, NULL, 10); g_set.clock = (c >= 200001010000LL && c <= 203512312359LL) ? c : 0; }
     }
     fclose(f);
@@ -73,7 +74,7 @@ void settings_save(void) {
     FILE* f = fopen(SETTINGS_FILE, "w");
     if (!f) return;
     fprintf(f, "scale=%d\naniso=%d\nfullscreen=%d\nlimit60=%d\nvolume=%d\nmute=%d\nfps=%d\nreverb=%d\nwidescreen=%d\nupscale=%d\nsharp=%d\nlanguage=%d\nsoundmode=%d\nclock=%lld\nvsync=%d\naspect=%d\noscursor=%d\npriority=%d\nbgpause=%d\n", g_set.scale, g_set.aniso, g_set.fullscreen, g_set.limit60, g_set.volume, g_set.mute, g_set.show_fps, g_set.reverb, g_set.widescreen, g_set.upscale, g_set.sharp, g_set.language, g_set.soundmode, g_set.clock, g_set.vsync, g_set.aspect, g_set.oscursor, g_set.priority, g_set.bgpause);
-    fprintf(f, "bright=%d\ncontrast=%d\nsatur=%d\ngamma=%d\npixfilter=%d\n", g_set.bright, g_set.contrast, g_set.satur, g_set.gamma, g_set.pixfilter);
+    fprintf(f, "bright=%d\ncontrast=%d\nsatur=%d\ngamma=%d\npixfilter=%d\naa=%d\n", g_set.bright, g_set.contrast, g_set.satur, g_set.gamma, g_set.pixfilter, g_set.aa);
     fclose(f);
 }
 
@@ -197,7 +198,7 @@ enum { S_RENDU, S_AFFICHAGE, S_IMAGE, S_SON, S_CONSOLE, S_SYSTEME, S_ACTIONS, S_
 typedef struct { const char* label; int kind; int section; } Item;
 /* Indices utilisés par value_text/change/activate. */
 enum {
-    I_SCALE, I_ANISO, I_UPSCALE, I_SHARP, I_PIXF,
+    I_SCALE, I_ANISO, I_UPSCALE, I_SHARP, I_PIXF, I_AA,
     I_FULL, I_ASPECT, I_VSYNC, I_WIDE, I_OSCUR, I_LIMIT, I_FPS,
     I_BRIGHT, I_CONTRAST, I_SATUR, I_GAMMA,
     I_VOL, I_MUTE, I_REV, I_SND,
@@ -210,6 +211,7 @@ static const char* const section_names[S_NB] = { "Rendu", "Affichage", "Image", 
 static const Item items[] = {
     { "Résolution interne", K_CHOICE, S_RENDU }, { "Filtrage anisotrope", K_CHOICE, S_RENDU }, { "Mise à l'échelle", K_CHOICE, S_RENDU },
     { "Netteté (FSR / NIS)", K_CHOICE, S_RENDU }, { "Mise à l'échelle nette (pixels nets)", K_CHOICE, S_RENDU },
+    { "Antialiasage (FXAA, post-traitement)", K_CHOICE, S_RENDU },
     { "Plein écran", K_CHOICE, S_AFFICHAGE }, { "Format d'affichage", K_CHOICE, S_AFFICHAGE }, { "Synchronisation verticale", K_CHOICE, S_AFFICHAGE },
     { "Écran large (16:9)", K_CHOICE, S_AFFICHAGE }, { "Curseur Windows visible", K_CHOICE, S_AFFICHAGE }, { "Limiter à 60 images/s", K_CHOICE, S_AFFICHAGE },
     { "Compteur d'images", K_CHOICE, S_AFFICHAGE },
@@ -254,6 +256,7 @@ static void value_text(int i, char* out, size_t n) {
     case I_UPSCALE: { static const char* nm[3] = { "Bilinéaire", "AMD FSR 1", "NVIDIA NIS" }; snprintf(out, n, "%s", nm[g_set.upscale]); } break;
     case I_SHARP: { static const char* nm[5] = { "Maximale", "Forte", "Moyenne", "Faible", "Minimale" }; snprintf(out, n, "%s", nm[g_set.sharp]); } break;
     case I_PIXF: snprintf(out, n, "%s", g_set.pixfilter ? "Oui" : "Non"); break;
+    case I_AA: { static const char* nm[3] = { "Désactivé", "Activé", "Fort" }; snprintf(out, n, "%s", nm[g_set.aa]); } break;
     case I_FULL: snprintf(out, n, "%s", g_set.fullscreen ? "Oui" : "Non"); break;
     case I_ASPECT: { static const char* nm[3] = { "Format conservé", "Étiré", "Pixels entiers" }; snprintf(out, n, "%s", nm[g_set.aspect]); } break;
     case I_VSYNC: snprintf(out, n, "%s", g_set.vsync ? "Oui" : "Non"); break;
@@ -291,6 +294,7 @@ static void change(int i, int dir) {
     case I_UPSCALE: g_set.upscale = (g_set.upscale + (dir < 0 ? 2 : 1)) % 3; break;
     case I_SHARP: g_set.sharp = (g_set.sharp + (dir < 0 ? 4 : 1)) % 5; break;
     case I_PIXF: g_set.pixfilter = !g_set.pixfilter; break;
+    case I_AA: g_set.aa = (g_set.aa + (dir < 0 ? 2 : 1)) % 3; break;
     case I_FULL: g_set.fullscreen = !g_set.fullscreen; break;
     case I_ASPECT: g_set.aspect = (g_set.aspect + (dir < 0 ? 2 : 1)) % 3; break;
     case I_VSYNC: g_set.vsync = !g_set.vsync; break;
