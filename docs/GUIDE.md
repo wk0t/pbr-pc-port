@@ -18,7 +18,7 @@ Nothing from the game is distributed: the launcher reads *your* `main.dol`, tran
 
 1. Download `pbr-pc-port-<version>-Windows-x64.zip` from the [Releases](https://github.com/wk0t/pbr-pc-port/releases) page.
 2. Extract it to a folder with a short path, for example `C:\Games\pbr-pc-port`.
-3. Double-click **`PBR-Launcher.exe`** (or `Lancer.bat`). Keep the exe in that folder, next to `recomp\` and `launcher\`.
+3. Double-click **`PBR-Launcher.exe`** (or `Lancer.bat`). Keep the exe in that folder, next to `runtime\` (its libraries), `recomp\` and `launcher\`.
 
 From source instead: install Python 3.10+ from python.org and run `python launcher\pbr_launcher.pyw`.
 
@@ -129,6 +129,7 @@ Not supported yet: separate mipmap files (`_mip1`…; mipmaps are generated), DD
 | The game shows "Pause" | "Pause when the window is inactive" is on: click in the game window. |
 | Save not offered at the title screen | Set the console language to the save's language. |
 | Stutter the first time an effect appears | Shaders are compiled once and cached; later runs are smooth. **Clear shader cache** only after a driver change. |
+| Your antivirus flags `PBR-Launcher.exe` | PyInstaller launchers can trigger false positives. Release launchers are built with a PyInstaller bootloader compiled from source, in folder mode (`runtime\`), without UPX compression; the zip's SHA-256 is on the release page. Otherwise run `Lancer.bat` (needs Python 3.10+): the same launcher, from source. |
 | Anything else | Open **Log** [Journal] (`launcher\pbr-recomp.log`; previous runs: `.1.log`, `.2.log`) and attach it to a GitHub issue. A watchdog writes the state of all game threads to the log if the game stops for 5 seconds. |
 
 ## 11. What is not available

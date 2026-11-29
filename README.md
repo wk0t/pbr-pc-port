@@ -32,7 +32,7 @@ The launcher and the in-game menu are currently in French; the steps below give 
 
 ## Quick start
 
-**Release package (recommended):** download `pbr-pc-port-<version>-Windows-x64.zip` from the [Releases](https://github.com/wk0t/pbr-pc-port/releases) page, extract it anywhere (for example `C:\Games\pbr-pc-port`), then double-click **`PBR-Launcher.exe`** (or `Lancer.bat`). Keep the exe next to the `recomp\` and `launcher\` folders: the game code is generated and compiled on your PC from your own disc, so the package contains the recompiler and runtime sources, never the game.
+**Release package (recommended):** download `pbr-pc-port-<version>-Windows-x64.zip` from the [Releases](https://github.com/wk0t/pbr-pc-port/releases) page, extract it anywhere (for example `C:\Games\pbr-pc-port`), then double-click **`PBR-Launcher.exe`** (or `Lancer.bat`). Keep the exe next to the `runtime\`, `recomp\` and `launcher\` folders: the game code is generated and compiled on your PC from your own disc, so the package contains the recompiler and runtime sources, never the game.
 
 **With [RecompLauncher](https://github.com/elripalda/RecompLauncher):** the release carries a `recomplauncher.json`. Pick your disc on the setup screen; the launcher runs `PBR-Launcher.exe --prepare` (extraction, C generation and compilation, with progress) and Play runs `PBR-Launcher.exe --play`. The settings (resolution, upscaling, widescreen, picture, sound, console language) show on the game's page, saves are backed up, and a new release is rebuilt automatically. A `.iso` needs your Wii common key in `launcher\common-key.txt`, and `.rvz`/`.wia`/`.gcz` need DolphinTool; an extracted folder needs neither.
 

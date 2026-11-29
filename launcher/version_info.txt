@@ -1,0 +1,18 @@
+# Informations de version de PBR-Launcher.exe (PyInstaller --version-file). Mettre filevers/prodvers et les chaînes à jour à chaque release.
+VSVersionInfo(
+  ffi=FixedFileInfo(filevers=(1, 1, 0, 0), prodvers=(1, 1, 0, 0), mask=0x3f, flags=0x0, OS=0x40004, fileType=0x1, subtype=0x0, date=(0, 0)),
+  kids=[
+    StringFileInfo([
+      StringTable('040904B0', [
+        StringStruct('CompanyName', 'wk0t'),
+        StringStruct('FileDescription', 'PBR PC Port launcher'),
+        StringStruct('FileVersion', '1.1.0'),
+        StringStruct('InternalName', 'PBR-Launcher'),
+        StringStruct('LegalCopyright', 'Launcher code: see README. Game content is not included.'),
+        StringStruct('OriginalFilename', 'PBR-Launcher.exe'),
+        StringStruct('ProductName', 'pbr-pc-port'),
+        StringStruct('ProductVersion', '1.1.0')])
+    ]),
+    VarFileInfo([VarStruct('Translation', [1033, 1200])])
+  ]
+)

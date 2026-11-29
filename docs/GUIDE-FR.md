@@ -18,7 +18,7 @@ Rien du jeu n'est distribué : le lanceur lit *votre* `main.dol`, le traduit en 
 
 1. Téléchargez `pbr-pc-port-<version>-Windows-x64.zip` sur la page [Releases](https://github.com/wk0t/pbr-pc-port/releases).
 2. Décompressez-le dans un dossier au chemin court, par exemple `C:\Jeux\pbr-pc-port`.
-3. Double-cliquez sur **`PBR-Launcher.exe`** (ou `Lancer.bat`). Laissez l'exe dans ce dossier, à côté de `recomp\` et `launcher\`.
+3. Double-cliquez sur **`PBR-Launcher.exe`** (ou `Lancer.bat`). Laissez l'exe dans ce dossier, à côté de `runtime\` (ses bibliothèques), `recomp\` et `launcher\`.
 
 Depuis les sources : installez Python 3.10+ depuis python.org et lancez `python launcher\pbr_launcher.pyw`.
 
@@ -129,6 +129,7 @@ Pas encore pris en charge : fichiers de mipmaps séparés (`_mip1`… ; les mipm
 | Le jeu affiche « Pause » | L'option « Pause hors de la fenêtre » est active : cliquez dans la fenêtre du jeu. |
 | Sauvegarde non proposée à l'écran titre | Réglez la langue de la console sur celle de la sauvegarde. |
 | Saccade à la première apparition d'un effet | Les shaders sont compilés une fois puis gardés en cache ; les parties suivantes sont fluides. **Vider le cache de shaders** seulement après un changement de pilote. |
+| L'antivirus signale `PBR-Launcher.exe` | Faux positif possible des lanceurs PyInstaller. Le lanceur des releases est construit avec un chargeur PyInstaller recompilé depuis ses sources, en mode dossier (`runtime\`), sans compression UPX ; l'empreinte SHA-256 du zip est donnée sur la page de la release. Sinon, lancez `Lancer.bat` (Python 3.10+ requis) : même lanceur, depuis les sources. |
 | Autre problème | Ouvrez le **Journal** (`launcher\pbr-recomp.log` ; parties précédentes : `.1.log`, `.2.log`) et joignez-le à un ticket GitHub. Un chien de garde écrit l'état de tous les fils du jeu dans le journal si le jeu s'arrête 5 secondes. |
 
 ## 11. Ce qui n'est pas disponible
