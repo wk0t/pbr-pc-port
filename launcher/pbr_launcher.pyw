@@ -53,7 +53,10 @@ def format_clock(v):
     s = "%012d" % v
     return "%s/%s/%s %s:%s" % (s[6:8], s[4:6], s[0:4], s[8:10], s[10:12])
 
-BG, PANEL, PANEL2, FG, MUTED, ACCENT, ACCENT2 = "#0f1117", "#191c25", "#222634", "#e8eaf0", "#8b90a0", "#ffcb05", "#3b5ba7"
+THEMES = {
+    "sombre": dict(BG="#0f1117", PANEL="#191c25", PANEL2="#222634", FG="#e8eaf0", MUTED="#8b90a0", ACCENT="#ffcb05", ACCENT2="#3b5ba7"),
+    "clair":  dict(BG="#eef1f7", PANEL="#ffffff", PANEL2="#dfe6f2", FG="#1c2333", MUTED="#5a6478", ACCENT="#f0b400", ACCENT2="#3b5ba7"),
+}
 ASPECTS = [("Format conservé (4:3 ou 16:9, bandes noires)", 0), ("Étiré à la fenêtre", 1), ("Pixels entiers (net, multiples exacts)", 2)]
 CONTROLS = (
     "Souris : pointeur de la Wiimote (curseur Poké Ball) ; clic gauche = A ; clic droit ou clic molette = B ; molette = haut / bas.\n"
@@ -73,12 +76,13 @@ class App(tk.Tk if tk else object):
     def __init__(self):
         super().__init__()
         self.cfg = core.load_config()
+        self.pal = dict(THEMES.get(self.cfg.get("theme", "sombre"), THEMES["sombre"]))
         self.st = core.load_settings()
         self.proc = None
         self.busy = False
         self.cancel = False
         self.title("Pokémon Battle Revolution — Portage PC")
-        self.configure(bg=BG)
+        self.configure(bg=self.pal["BG"])
         if _asset("pbr.ico"):
             try:
                 self.iconbitmap(default=_asset("pbr.ico"))
@@ -105,36 +109,36 @@ class App(tk.Tk if tk else object):
     def _style(self):
         st = ttk.Style(self)
         st.theme_use("clam")
-        st.configure(".", background=BG, foreground=FG, fieldbackground=PANEL2, bordercolor=PANEL, lightcolor=PANEL, darkcolor=PANEL, font=("Segoe UI", 10))
-        st.configure("TFrame", background=BG)
-        st.configure("Card.TFrame", background=PANEL)
-        st.configure("Head.TFrame", background=ACCENT2)   # bandeau bleu façon menus du jeu
-        st.configure("TLabel", background=BG, foreground=FG, font=("Segoe UI", 10))
-        st.configure("Card.TLabel", background=PANEL, foreground=FG, font=("Segoe UI", 10))
-        st.configure("Muted.TLabel", background=PANEL, foreground=MUTED, font=("Segoe UI", 9))
-        st.configure("Title.TLabel", background=ACCENT2, foreground="#ffffff", font=("Segoe UI Semibold", 22))
-        st.configure("Sub.TLabel", background=ACCENT2, foreground="#c9d6ff", font=("Segoe UI", 10))
-        st.configure("Run.TLabel", background=BG, foreground=MUTED, font=("Segoe UI", 10))
-        st.configure("H.TLabel", background=PANEL, foreground=ACCENT, font=("Segoe UI Semibold", 11))
-        st.configure("TCheckbutton", background=PANEL, foreground=FG, font=("Segoe UI", 10))
-        st.map("TCheckbutton", background=[("active", PANEL)], indicatorcolor=[("selected", ACCENT), ("!selected", PANEL2)])
-        st.configure("TCombobox", fieldbackground=PANEL2, background=PANEL2, foreground=FG, arrowcolor=ACCENT, padding=4)
-        st.map("TCombobox", fieldbackground=[("readonly", PANEL2)], foreground=[("readonly", FG)], selectbackground=[("readonly", PANEL2)], selectforeground=[("readonly", FG)])
-        self.option_add("*TCombobox*Listbox.background", PANEL2)
-        self.option_add("*TCombobox*Listbox.foreground", FG)
-        self.option_add("*TCombobox*Listbox.selectBackground", ACCENT2)
-        st.configure("TButton", background=ACCENT2, foreground="white", font=("Segoe UI", 10), padding=(10, 6), borderwidth=0)
-        st.map("TButton", background=[("active", "#4a6cc4"), ("disabled", "#2a3250")], foreground=[("disabled", "#8a90a8")])
-        st.configure("Play.TButton", background=ACCENT, foreground="#14161c", font=("Segoe UI Semibold", 16), padding=(34, 12))
-        st.map("Play.TButton", background=[("active", "#ffd83a"), ("disabled", "#5b5330")], foreground=[("disabled", "#8a8466")])
-        st.configure("TEntry", fieldbackground=PANEL2, foreground=FG, insertcolor=FG, padding=4)
-        st.configure("Horizontal.TScale", background=PANEL, troughcolor=PANEL2)
-        st.configure("TNotebook", background=BG, borderwidth=0, tabmargins=(0, 6, 0, 0))
-        st.configure("TNotebook.Tab", background=PANEL2, foreground=MUTED, padding=(16, 8), font=("Segoe UI Semibold", 10), borderwidth=0)
-        st.map("TNotebook.Tab", background=[("selected", PANEL)], foreground=[("selected", ACCENT)])
-        st.configure("TProgressbar", background=ACCENT, troughcolor=PANEL2)
-        st.configure("Pill.TLabel", background=PANEL, foreground="#7bd88f", font=("Segoe UI Semibold", 10), padding=(10, 4))
-        st.configure("Ver.TLabel", background=ACCENT2, foreground="#c9d6ff", font=("Segoe UI", 9))
+        st.configure(".", background=self.pal["BG"], foreground=self.pal["FG"], fieldbackground=self.pal["PANEL2"], bordercolor=self.pal["PANEL"], lightcolor=self.pal["PANEL"], darkcolor=self.pal["PANEL"], font=("Segoe UI", 10))
+        st.configure("TFrame", background=self.pal["BG"])
+        st.configure("Card.TFrame", background=self.pal["PANEL"])
+        st.configure("Head.TFrame", background=self.pal["ACCENT2"])   # bandeau bleu façon menus du jeu
+        st.configure("TLabel", background=self.pal["BG"], foreground=self.pal["FG"], font=("Segoe UI", 10))
+        st.configure("Card.TLabel", background=self.pal["PANEL"], foreground=self.pal["FG"], font=("Segoe UI", 10))
+        st.configure("Muted.TLabel", background=self.pal["PANEL"], foreground=self.pal["MUTED"], font=("Segoe UI", 9))
+        st.configure("Title.TLabel", background=self.pal["ACCENT2"], foreground="#ffffff", font=("Segoe UI Semibold", 22))
+        st.configure("Sub.TLabel", background=self.pal["ACCENT2"], foreground="#c9d6ff", font=("Segoe UI", 10))
+        st.configure("Run.TLabel", background=self.pal["BG"], foreground=self.pal["MUTED"], font=("Segoe UI", 10))
+        st.configure("H.TLabel", background=self.pal["PANEL"], foreground=self.pal["ACCENT"], font=("Segoe UI Semibold", 11))
+        st.configure("TCheckbutton", background=self.pal["PANEL"], foreground=self.pal["FG"], font=("Segoe UI", 10))
+        st.map("TCheckbutton", background=[("active", self.pal["PANEL"])], indicatorcolor=[("selected", self.pal["ACCENT"]), ("!selected", self.pal["PANEL2"])])
+        st.configure("TCombobox", fieldbackground=self.pal["PANEL2"], background=self.pal["PANEL2"], foreground=self.pal["FG"], arrowcolor=self.pal["ACCENT"], padding=4)
+        st.map("TCombobox", fieldbackground=[("readonly", self.pal["PANEL2"])], foreground=[("readonly", self.pal["FG"])], selectbackground=[("readonly", self.pal["PANEL2"])], selectforeground=[("readonly", self.pal["FG"])])
+        self.option_add("*TCombobox*Listbox.background", self.pal["PANEL2"])
+        self.option_add("*TCombobox*Listbox.foreground", self.pal["FG"])
+        self.option_add("*TCombobox*Listbox.selectBackground", self.pal["ACCENT2"])
+        st.configure("TButton", background=self.pal["ACCENT2"], foreground="white", font=("Segoe UI", 10), padding=(10, 6), borderwidth=0)
+        st.map("TButton", background=[("active", "#4a6cc4"), ("disabled", self.pal["PANEL2"])], foreground=[("disabled", self.pal["MUTED"])])
+        st.configure("Play.TButton", background=self.pal["ACCENT"], foreground="#14161c", font=("Segoe UI Semibold", 16), padding=(34, 12))
+        st.map("Play.TButton", background=[("active", "#ffd83a"), ("disabled", self.pal["PANEL2"])], foreground=[("disabled", self.pal["MUTED"])])
+        st.configure("TEntry", fieldbackground=self.pal["PANEL2"], foreground=self.pal["FG"], insertcolor=self.pal["FG"], padding=4)
+        st.configure("Horizontal.TScale", background=self.pal["PANEL"], troughcolor=self.pal["PANEL2"])
+        st.configure("TNotebook", background=self.pal["BG"], borderwidth=0, tabmargins=(0, 6, 0, 0))
+        st.configure("TNotebook.Tab", background=self.pal["PANEL2"], foreground=self.pal["MUTED"], padding=(16, 8), font=("Segoe UI Semibold", 10), borderwidth=0)
+        st.map("TNotebook.Tab", background=[("selected", self.pal["PANEL"])], foreground=[("selected", self.pal["ACCENT"])])
+        st.configure("TProgressbar", background=self.pal["ACCENT"], troughcolor=self.pal["PANEL2"])
+        st.configure("Pill.TLabel", background=self.pal["PANEL"], foreground="#7bd88f", font=("Segoe UI Semibold", 10), padding=(10, 4))
+        st.configure("Ver.TLabel", background=self.pal["ACCENT2"], foreground="#c9d6ff", font=("Segoe UI", 9))
         st.configure("HeadPill.TLabel", background="#2c4a86", foreground="#ffcb05", font=("Segoe UI Semibold", 10), padding=(10, 4))
 
     def _card(self, parent, title):
@@ -161,7 +165,7 @@ class App(tk.Tk if tk else object):
         nb.add(outer, text=title)
         if not scroll:
             return outer
-        canvas = tk.Canvas(outer, bg=BG, highlightthickness=0)
+        canvas = tk.Canvas(outer, bg=self.pal["BG"], highlightthickness=0)
         sb = ttk.Scrollbar(outer, orient="vertical", command=canvas.yview)
         inner = ttk.Frame(canvas, style="TFrame")
         inner.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
@@ -184,7 +188,7 @@ class App(tk.Tk if tk else object):
         if _asset("icon96.png"):
             try:
                 self._icon_img = tk.PhotoImage(file=_asset("icon96.png"))
-                tk.Label(head, image=self._icon_img, bg=ACCENT2, bd=0).pack(side="left", padx=(0, 16))
+                tk.Label(head, image=self._icon_img, bg=self.pal["ACCENT2"], bd=0).pack(side="left", padx=(0, 16))
             except tk.TclError:
                 self._icon_img = None
         tbox = ttk.Frame(head, style="Head.TFrame")
@@ -197,8 +201,8 @@ class App(tk.Tk if tk else object):
         ttk.Label(side, text="Portage PC v" + core.VERSION, style="Ver.TLabel").pack(anchor="e")
         self.lbl_pill = ttk.Label(side, text="…", style="HeadPill.TLabel")
         self.lbl_pill.pack(anchor="e", pady=(4, 0))
-        tk.Frame(self, bg=ACCENT, height=4).pack(fill="x")
-        tk.Frame(self, bg=ACCENT2, height=2).pack(fill="x")
+        tk.Frame(self, bg=self.pal["ACCENT"], height=4).pack(fill="x")
+        tk.Frame(self, bg=self.pal["ACCENT2"], height=2).pack(fill="x")
 
         # Barre du bas (toujours visible)
         self.bottom = ttk.Frame(self, padding=(18, 10, 18, 14))
@@ -245,7 +249,7 @@ class App(tk.Tk if tk else object):
         ttk.Button(bar, text="Vérifier le disque", command=self._check_disc).pack(side="left", padx=8)
         ttk.Button(bar, text="Ouvrir le dossier extrait", command=lambda: os.startfile(core.game_dir(self.cfg))).pack(side="left", padx=8)
         self.var_pgo = self._check(g, 9, "Optimisation guidée par profil (facultative : ~35 min de préparation en plus, ~6 % de calcul en moins)", self.cfg.get("pgo", False))
-        self.txt = tk.Text(t, height=9, bg=PANEL, fg=FG, insertbackground=FG, relief="flat", font=("Consolas", 9), wrap="word", bd=0, padx=10, pady=8)
+        self.txt = tk.Text(t, height=9, bg=self.pal["PANEL"], fg=self.pal["FG"], insertbackground=self.pal["FG"], relief="flat", font=("Consolas", 9), wrap="word", bd=0, padx=10, pady=8)
         self.txt.pack(fill="both", expand=True)
         self.txt.configure(state="disabled")
 
@@ -382,6 +386,10 @@ class App(tk.Tk if tk else object):
         ttk.Button(bar, text="Dossier des sauvegardes", command=self._open_saves).pack(side="left")
         ttk.Button(bar, text="Vider le cache de shaders", command=self._clear_shaders).pack(side="left", padx=8)
         ttk.Button(bar, text="Mesurer les i/s (15 s)", command=self._benchmark).pack(side="left", padx=8)
+        self.var_theme = tk.StringVar(value="Clair (menus du jeu)" if self.cfg.get("theme") == "clair" else "Sombre")
+        ttk.Combobox(bar, textvariable=self.var_theme, state="readonly", width=24,
+                     values=["Sombre", "Clair (menus du jeu)"]).pack(side="left", padx=8)
+        ttk.Button(bar, text="Appliquer le thème", command=self._apply_theme).pack(side="left", padx=4)
         ttk.Button(bar, text="Réglages par défaut", command=self._defaults).pack(side="left")
         m = self._card(t, "Mods (textures de remplacement, format des packs Dolphin)")
         self.var_mods = self._check(m, 1, "Activer les mods (images tex1_*.png, sous-dossiers compris)", self.cfg.get("mods", True))
@@ -636,6 +644,21 @@ class App(tk.Tk if tk else object):
         d = os.path.join(core.ROOT, "build", "recomp", "nand")
         os.makedirs(d, exist_ok=True)
         os.startfile(d)
+
+    def _apply_theme(self):
+        name = "clair" if self.var_theme.get().startswith("Clair") else "sombre"
+        if name == self.cfg.get("theme", "sombre"):
+            return
+        self.cfg["theme"] = name
+        core.save_config(self.cfg)
+        self.pal = dict(THEMES[name])
+        self.configure(bg=self.pal["BG"])
+        for w in self.winfo_children():
+            w.destroy()
+        self._style()
+        self._build()
+        self._refresh()
+        self._logline("Thème « %s » appliqué." % name)
 
     def _benchmark(self):
         if self.proc:
