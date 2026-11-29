@@ -108,12 +108,12 @@ class App(tk.Tk if tk else object):
         st.configure(".", background=BG, foreground=FG, fieldbackground=PANEL2, bordercolor=PANEL, lightcolor=PANEL, darkcolor=PANEL, font=("Segoe UI", 10))
         st.configure("TFrame", background=BG)
         st.configure("Card.TFrame", background=PANEL)
-        st.configure("Head.TFrame", background=PANEL)
+        st.configure("Head.TFrame", background=ACCENT2)   # bandeau bleu façon menus du jeu
         st.configure("TLabel", background=BG, foreground=FG, font=("Segoe UI", 10))
         st.configure("Card.TLabel", background=PANEL, foreground=FG, font=("Segoe UI", 10))
         st.configure("Muted.TLabel", background=PANEL, foreground=MUTED, font=("Segoe UI", 9))
-        st.configure("Title.TLabel", background=PANEL, foreground=ACCENT, font=("Segoe UI Semibold", 22))
-        st.configure("Sub.TLabel", background=PANEL, foreground=MUTED, font=("Segoe UI", 10))
+        st.configure("Title.TLabel", background=ACCENT2, foreground="#ffffff", font=("Segoe UI Semibold", 22))
+        st.configure("Sub.TLabel", background=ACCENT2, foreground="#c9d6ff", font=("Segoe UI", 10))
         st.configure("Run.TLabel", background=BG, foreground=MUTED, font=("Segoe UI", 10))
         st.configure("H.TLabel", background=PANEL, foreground=ACCENT, font=("Segoe UI Semibold", 11))
         st.configure("TCheckbutton", background=PANEL, foreground=FG, font=("Segoe UI", 10))
@@ -134,7 +134,8 @@ class App(tk.Tk if tk else object):
         st.map("TNotebook.Tab", background=[("selected", PANEL)], foreground=[("selected", ACCENT)])
         st.configure("TProgressbar", background=ACCENT, troughcolor=PANEL2)
         st.configure("Pill.TLabel", background=PANEL, foreground="#7bd88f", font=("Segoe UI Semibold", 10), padding=(10, 4))
-        st.configure("Ver.TLabel", background=PANEL, foreground=MUTED, font=("Segoe UI", 9))
+        st.configure("Ver.TLabel", background=ACCENT2, foreground="#c9d6ff", font=("Segoe UI", 9))
+        st.configure("HeadPill.TLabel", background="#2c4a86", foreground="#ffcb05", font=("Segoe UI Semibold", 10), padding=(10, 4))
 
     def _card(self, parent, title):
         f = ttk.Frame(parent, style="Card.TFrame", padding=14)
@@ -183,7 +184,7 @@ class App(tk.Tk if tk else object):
         if _asset("icon96.png"):
             try:
                 self._icon_img = tk.PhotoImage(file=_asset("icon96.png"))
-                tk.Label(head, image=self._icon_img, bg=PANEL, bd=0).pack(side="left", padx=(0, 16))
+                tk.Label(head, image=self._icon_img, bg=ACCENT2, bd=0).pack(side="left", padx=(0, 16))
             except tk.TclError:
                 self._icon_img = None
         tbox = ttk.Frame(head, style="Head.TFrame")
@@ -194,9 +195,10 @@ class App(tk.Tk if tk else object):
         side = ttk.Frame(head, style="Head.TFrame")
         side.pack(side="right")
         ttk.Label(side, text="Portage PC v" + core.VERSION, style="Ver.TLabel").pack(anchor="e")
-        self.lbl_pill = ttk.Label(side, text="…", style="Pill.TLabel")
+        self.lbl_pill = ttk.Label(side, text="…", style="HeadPill.TLabel")
         self.lbl_pill.pack(anchor="e", pady=(4, 0))
-        tk.Frame(self, bg=ACCENT, height=3).pack(fill="x")
+        tk.Frame(self, bg=ACCENT, height=4).pack(fill="x")
+        tk.Frame(self, bg=ACCENT2, height=2).pack(fill="x")
 
         # Barre du bas (toujours visible)
         self.bottom = ttk.Frame(self, padding=(18, 10, 18, 14))
