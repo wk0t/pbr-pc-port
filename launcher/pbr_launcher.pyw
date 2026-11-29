@@ -207,6 +207,7 @@ class App(tk.Tk if tk else object):
         self.btn.pack(side="right")
         ttk.Button(self.bottom, text="Journal", command=self._open_log).pack(side="left")
         ttk.Button(self.bottom, text="Dossier du jeu", command=lambda: os.startfile(core.ROOT)).pack(side="left", padx=6)
+        ttk.Button(self.bottom, text="Captures", command=lambda: os.startfile(core.ROOT)).pack(side="left", padx=6)   # capture-*.bmp écrits par le menu F1 du jeu
         self.lbl_run = ttk.Label(self.bottom, text="", style="Run.TLabel")
         self.lbl_run.pack(side="left", padx=12)
         self.prog = ttk.Progressbar(self.bottom, mode="indeterminate", length=140)
