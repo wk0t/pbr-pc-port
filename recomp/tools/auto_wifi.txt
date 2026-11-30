@@ -103,11 +103,21 @@ TMO 14000
 +800 PTR -0.74 0.75
 +840 A 30
 +1100 A 30
-# 7. Menu libre -> bouton sans-fil (CWF) -> Combat Wi-Fi
+# 8. Combat : menu de commandes
+WAIT
+MIN 14000
+CLICK 150 30
+WPTR -0.70 0.09
+TMO 14000
+# 9. Témoin : menu de commandes du combat présent en mémoire
+WAIT Que doit faire
+TMO 3000
+
+# 10. Bouton sans-fil du menu libre + A (menu CWF Nintendo)
 +30 PTR -0.106 -0.17
 +60 A 30
-TMO 9000
+TMO 6000
 +30 A 30
 TMO 6000
 +30 A 30
-TMO 30000
+TMO 20000
