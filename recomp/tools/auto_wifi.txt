@@ -81,43 +81,52 @@ TMO 9000
 +2720 PTR -0.8 0.7
 # 6. Fin du tutoriel : menu libre, puis case « Combat » (en haut à droite) et suite des menus jusqu'au choix de l'équipe
 WAIT
-MIN 0
+IMG recomp/tools/refs/menu_libre.bmp 8
 CLICK 70 8
-WPTR -0.8 0.7
-OSC -0.5 0.75
-TMO 9000
-+30 PTR 0.713 -0.56
-+70 A 30
-WAIT
-MIN 3590
-CLICK 100 30
-WPTR 0.713 -0.56
-TMO 14000
-# 7. Choix de 3 Pokémon puis confirmation
-+60 PTR -0.70 -0.28
-+100 A 30
-+300 PTR -0.23 -0.28
-+340 A 30
-+540 PTR -0.70 0.09
-+580 A 30
-+800 PTR -0.74 0.75
-+840 A 30
-+1100 A 30
-# 8. Combat : menu de commandes
-WAIT
-MIN 14000
-CLICK 150 30
-WPTR -0.70 0.09
-TMO 14000
-# 9. Témoin : menu de commandes du combat présent en mémoire
-WAIT Que doit faire
-TMO 3000
-
-# 10. Bouton sans-fil du menu libre + A (menu CWF Nintendo)
-+30 PTR -0.106 -0.17
+TMO 4000
++30 PTR -0.67 0.69
 +60 A 30
-TMO 6000
-+30 A 30
-TMO 6000
-+30 A 30
+TMO 2500
++90 B 20
+TMO 1500
++130 PTR 0.00 0.69
++160 A 30
+TMO 2500
++190 B 20
+TMO 1500
++230 PTR 0.67 0.69
++260 A 30
+TMO 2500
++290 B 20
+TMO 1500
++330 PTR -0.67 -0.09
++360 A 30
+TMO 2500
++390 B 20
+TMO 1500
++430 PTR 0.00 -0.09
++460 A 30
+TMO 2500
++490 B 20
+TMO 1500
++530 PTR 0.67 -0.09
++560 A 30
+TMO 2500
++590 B 20
+TMO 1500
++630 PTR -0.67 -0.77
++660 A 30
+TMO 2500
++690 B 20
+TMO 1500
++730 PTR 0.00 -0.77
++760 A 30
+TMO 2500
++790 B 20
+TMO 1500
++830 PTR 0.67 -0.77
++860 A 30
+TMO 2500
++890 B 20
+TMO 1500
 TMO 20000
