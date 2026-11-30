@@ -1,22 +1,58 @@
 /* HLE divers : IPC/IOS (pas de réseau ni de périphériques IOS), configuration système (SC). */
 #include "hle.h"
+#include <stdlib.h>
+#include <string.h>
 
 /* Tas IPC de la console (haut de MEM2). */
 HLE(IPCGetBufferLo) { RET(0x933E0000u); }
 HLE(IPCGetBufferHi) { RET(0x93400000u); }
 
-/* Aucun périphérique IOS n'existe sur PC : toutes les ouvertures échouent (IPC_ENOENT = -6). */
-static void ios_path(const char* what, uint32_t a, uint32_t lr) {
-    char s[80] = ""; int i = 0;
-    if (a >= 0x80000000u && a < 0x94000000u) for (; i < 78; i++) { uint8_t ch = rd8(a + (uint32_t)i); if (ch < 32 || ch > 126) break; s[i] = (char)ch; }
-    s[i] = 0;
-    hle_log("[ios] %s('%s') lr=%08X\n", what, s, lr);
+/* Périphériques IOS : aucun n'existe sur PC, sauf la pile réseau émulée pour le menu Wi-Fi (PBR_NET=1) :
+ * /dev/net/* reçoit un fd fictif ; les ioctl sont journalisés (cmd, tampons) et réussissent (retour 0,
+ * tampons de sortie remis à zéro) — à affiner d'après la trace pour faire progresser le menu Wi-Fi. */
+static void ios_path(const char* what, uint32_t a, uint32_t lr, char* out, int outn) {
+    int i = 0;
+    if (a >= 0x80000000u && a < 0x94000000u) for (; i < 78 && i < outn - 1; i++) { uint8_t ch = rd8(a + (uint32_t)i); if (ch < 32 || ch > 126) break; out[i] = (char)ch; }
+    out[i] = 0;
+    hle_log("[ios] %s('%s') lr=%08X\n", what, out, lr);
 }
-HLE(IOS_Open) { ios_path("Open", ARG(0), c->lr); RET((uint32_t)-6); }
-HLE(IOS_OpenAsync) { ios_path("OpenAsync", ARG(0), c->lr); RET((uint32_t)-6); }
+static int netemu_on(void) { static int v = -1; if (v < 0) v = getenv("PBR_NET") != NULL; return v; }
+static int is_netdev(const char* s) { return strstr(s, "/dev/net/") != NULL; }
+static int fake_fd(const char* s) { static int n = 0x100; int fd = n++; hle_log("[ios] fd fictif %d pour '%s'\n", fd, s); return fd; }
+HLE(IOS_Open) {
+    char s[80] = "";
+    if (netemu_on()) { ios_path("Open", ARG(0), c->lr, s, sizeof s); if (is_netdev(s)) RET((uint32_t)fake_fd(s)); }
+    else ios_path("Open", ARG(0), c->lr, s, sizeof s);
+    RET((uint32_t)-6);
+}
+HLE(IOS_OpenAsync) {
+    char s[80] = "";
+    if (netemu_on()) { ios_path("OpenAsync", ARG(0), c->lr, s, sizeof s); if (is_netdev(s)) RET((uint32_t)fake_fd(s)); }
+    else ios_path("OpenAsync", ARG(0), c->lr, s, sizeof s);
+    RET((uint32_t)-6);
+}
 HLE(IOS_Close) { RET(0); }
-HLE(IOS_Ioctlv) { hle_log("[ios] Ioctlv(fd=%d cmd=%u) lr=%08X\n", (int)ARG(0), ARG(1), c->lr); RET((uint32_t)-6); }
-HLE(IOS_IoctlAsync) { hle_log("[ios] IoctlAsync(fd=%d cmd=%u) lr=%08X\n", (int)ARG(0), ARG(1), c->lr); RET((uint32_t)-6); }
+static void zero_iov_out(uint32_t iov, uint32_t cnt) {
+    for (uint32_t k = 0; k < cnt; k++) {
+        uint32_t a = rd32(iov + k * 8), n = rd32(iov + k * 8 + 4);
+        if (!(a & 1) && a >= 0x80000000u && a < 0x94000000u && n && n < 0x10000) for (uint32_t j = 0; j < n; j++) wr8(a + j, 0);
+    }
+}
+HLE(IOS_Ioctlv) {
+    hle_log("[ios] Ioctlv(fd=%d cmd=%u iov=%08X cnt=%u) lr=%08X\n", (int)ARG(0), ARG(1), ARG(2), ARG(3), c->lr);
+    if (netemu_on() && (int)ARG(0) >= 0x100) { zero_iov_out(ARG(2), ARG(3)); RET(0); }
+    RET((uint32_t)-6);
+}
+HLE(IOS_Ioctl) {
+    hle_log("[ios] Ioctl(fd=%d cmd=%u in=%08X out=%08X) lr=%08X\n", (int)ARG(0), ARG(1), ARG(2), ARG(3), c->lr);
+    if (netemu_on() && (int)ARG(0) >= 0x100) RET(0);
+    RET((uint32_t)-6);
+}
+HLE(IOS_IoctlAsync) {
+    hle_log("[ios] IoctlAsync(fd=%d cmd=%u iov=%08X cnt=%u) lr=%08X\n", (int)ARG(0), ARG(1), ARG(2), ARG(3), c->lr);
+    if (netemu_on() && (int)ARG(0) >= 0x100) { zero_iov_out(ARG(2), ARG(3)); RET(0); }
+    RET((uint32_t)-6);
+}
 
 /* Audio : voir hle_audio.c (AX du jeu exécuté, DSP et AI émulés). */
 
