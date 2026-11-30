@@ -116,6 +116,17 @@ static void retrace_tick(void* arg) {
      * (conversions ticks -> ms) et le démarrage devient ~80 s plus long avec un écran noir (comportement à étudier) ; on garde donc
      * le comportement validé (valeurs à zéro) par défaut. PBR_BUSFIX=1 les rétablit à chaque retrace (essais). */
     if (PBR_ENVF("PBR_BUSFIX")) { if (rd32(0x800000F8u) != 243000000u) wr32(0x800000F8u, 243000000u); if (rd32(0x800000FCu) != 729000000u) wr32(0x800000FCu, 729000000u); }
+    {   /* PBR_FORCE_BT=val : crochet de TEST (inactif par défaut) — force battleSys->battleType (champ 0x2C du
+         * BattleSystem pointé par le global lbl_806405C0) à chaque retrace, pour exercer le rendu/logique des
+         * combats doubles (val=3 = BATTLE_TYPE_TRAINER_DOUBLES) sans carte double débloquée dans la sauvegarde. */
+        static int bt = -1;
+        if (bt < 0) { const char* e = getenv("PBR_FORCE_BT"); bt = e ? atoi(e) : 0; }
+        if (bt) {
+            uint32_t bs = rd32(0x806405C0u);
+            if (bs >= 0x80000000u && bs < 0x94000000u && rd32(bs + 0x23C0u) != 0)   /* battleInitialized */
+                wr32(bs + 0x2C, (uint32_t)bt);
+        }
+    }
     if (vi_retraces <= 4) hle_log("[vi] retrace %u pre=%08X post=%08X fb=%08X\n", vi_retraces, vi_pre_cb, vi_post_cb, vi_next_fb);
     irq_call(vi_pre_cb, vi_retraces, 0, 0);
     gp_present();
