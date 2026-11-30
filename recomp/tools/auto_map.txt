@@ -1,9 +1,9 @@
-# Scénario chronométré (--auto), généré par recomp/tools/gen_auto_battle.py --timed : sans image de référence, déclenchements mesurés en --det.
+# Scénario réactif (--auto), généré par recomp/tools/gen_auto_battle.py : titre -> Nouvelle partie -> nom -> tutoriel -> Combat -> équipe -> combat.
 # Une étape attend une image (IMG : vignette de référence, recomp/tools/refs) et/ou un texte, puis joue des actions datées (voir hle_input.c).
 # Exécution : python recomp/tools/scn.py recomp/tools/auto_battle.txt IMAGES PAS PREMIERE
 # 1. Introduction, choix du mode, Nouvelle partie, fichier : clics A jusqu'au clavier de saisie du nom
 WAIT
-MIN 2620
+IMG recomp/tools/refs/clavier.bmp 14
 CLICK 150 8
 WPTR 0.0 -0.414
 TMO 8000
@@ -18,13 +18,13 @@ MIN 80
 +320 A 40
 # 3. Le nom vous convient-il : Oui
 WAIT
-MIN 110
+IMG recomp/tools/refs/nom_confirme.bmp 14
 TMO 900
 +30 PTR -0.473 0.003
 +60 A 40
 # 4. Dialogues d'Anna (pointeur loin des boutons) jusqu'à l'étape « Stock » du tutoriel
 WAIT
-MIN 3730
+IMG recomp/tools/refs/stock_tuto.bmp 8
 CLICK 70 8
 WPTR -0.8 0.7
 OSC -0.5 0.75
@@ -83,18 +83,25 @@ TMO 9000
 WAIT
 IMG recomp/tools/refs/menu_libre.bmp 8
 CLICK 70 8
+WPTR -0.8 0.7
+OSC -0.5 0.75
+TMO 9000
++30 PTR 0.713 -0.56
++70 A 30
+WAIT
+IMG recomp/tools/refs/equipe.bmp 8
+CLICK 100 30
+TMO 3000
++30 WPTR 0.0 -0.9
++60 B 30
 TMO 4000
-+30 B 20
++30 DOWN 500
 TMO 3000
-+30 UP 200
++30 DOWN 500
 TMO 3000
-+30 UP 200
-TMO 3000
-+30 LEFT 200
-TMO 3000
-+30 UP 200
-TMO 3000
-+30 RIGHT 200
-TMO 3000
-+30 UP 200
++30 LEFT 300
+TMO 2000
++30 UP 300
+TMO 2000
++30 RIGHT 300
 TMO 6000
