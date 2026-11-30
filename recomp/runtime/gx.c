@@ -265,6 +265,7 @@ int gx_hw_store(uint32_t a, uint64_t v, int size) {
         if (a == 0xCC00300Cu) pi_base = (uint32_t)v & 0x03FFFFFFu;
         else if (a == 0xCC003010u) pi_end = (uint32_t)v & 0x03FFFFFFu;
         else if (a == 0xCC003014u) pi_wr = (uint32_t)v & 0x03FFFFFFu;
+        else { extern int netemu_ipc_write(uint32_t, uint32_t); netemu_ipc_write(a, (uint32_t)v); }   /* 0xCC003000 : requête IPC brute (réseau, PBR_NET=1) */
     } else if (a == 0xCC000002u && size == 2) cpu_linked = (int)((v >> 4) & 1);   /* CP_CR : liaison FIFO processeur / GPU */
     return 0;
 }

@@ -1,0 +1,132 @@
+# Scénario chronométré (--auto), généré par recomp/tools/gen_auto_battle.py --timed : sans image de référence, déclenchements mesurés en --det.
+# Une étape attend une image (IMG : vignette de référence, recomp/tools/refs) et/ou un texte, puis joue des actions datées (voir hle_input.c).
+# Exécution : python recomp/tools/scn.py recomp/tools/auto_battle.txt IMAGES PAS PREMIERE
+# 1. Introduction, choix du mode, Nouvelle partie, fichier : clics A jusqu'au clavier de saisie du nom
+WAIT
+MIN 2620
+CLICK 150 8
+WPTR 0.0 -0.414
+TMO 8000
+# 2. Saisie du nom : touche A, première variante, Confirmer
+WAIT
+MIN 80
++0 PTR -0.736 -0.206
++40 A 8
++120 PTR -0.566 -0.211
++160 A 8
++280 PTR 0.734 0.628
++320 A 40
+# 3. Le nom vous convient-il : Oui
+WAIT
+MIN 110
+TMO 900
++30 PTR -0.473 0.003
++60 A 40
+# 4. Dialogues d'Anna (pointeur loin des boutons) jusqu'à l'étape « Stock » du tutoriel
+WAIT
+MIN 3730
+CLICK 70 8
+WPTR -0.8 0.7
+OSC -0.5 0.75
+TMO 9000
+# 5. Tutoriel du menu : pointeur sur le bouton Stock puis sur chaque case, avec des clics réguliers
++0 PTR 0.6 0.29
++20 A 8
++80 A 8
++140 A 8
++200 A 8
++260 A 8
++340 PTR -0.106 -0.56
++360 A 8
++420 A 8
++480 A 8
++540 A 8
++600 A 8
++680 PTR 0.306 -0.56
++700 A 8
++760 A 8
++820 A 8
++880 A 8
++940 A 8
++1020 PTR -0.106 -0.17
++1040 A 8
++1100 A 8
++1160 A 8
++1220 A 8
++1280 A 8
++1360 PTR 0.713 -0.56
++1380 A 8
++1440 A 8
++1500 A 8
++1560 A 8
++1620 A 8
++1700 PTR 0.306 -0.17
++1720 A 8
++1780 A 8
++1840 A 8
++1900 A 8
++1960 A 8
++2040 PTR -0.106 0.2
++2060 A 8
++2120 A 8
++2180 A 8
++2240 A 8
++2300 A 8
++2380 PTR 0.306 0.2
++2400 A 8
++2460 A 8
++2520 A 8
++2580 A 8
++2640 A 8
++2720 PTR -0.8 0.7
+# 6. Fin du tutoriel : menu libre, puis case « Combat » (en haut à droite) et suite des menus jusqu'au choix de l'équipe
+WAIT
+MIN 0
+CLICK 70 8
+WPTR -0.8 0.7
+OSC -0.5 0.75
+TMO 9000
++30 PTR 0.713 -0.56
++70 A 30
+TMO 5000
++30 PTR 0.33 -0.30
++60 A 30
+TMO 12000
++30 A 30
+TMO 6000
++30 A 30
+TMO 6000
++30 PTR -0.3 0.3
++60 A 30
+TMO 15000
+WAIT
+IMG recomp/tools/refs/profilgrid.bmp 14
+TMO 30000
++1500 PTR -0.105 -0.094
++1800 A 60
+WAIT
+TMO 120000
++2000 A 60
++7000 A 60
++12000 A 60
++17000 A 60
++22000 A 60
++27000 A 60
++32000 A 60
++37000 A 60
++42000 A 60
++47000 A 60
++52000 A 60
++57000 A 60
+WAIT
+IMG recomp/tools/refs/cwfmenu.bmp 14
+TMO 90000
++1500 PTR 0.025 -0.362
++1800 A 60
++5000 A 60
++8200 A 60
++11400 A 60
++14600 A 60
++17800 A 60
++21000 B 60
+TMO 90000
