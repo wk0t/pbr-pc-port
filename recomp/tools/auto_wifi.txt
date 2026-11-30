@@ -81,16 +81,21 @@ TMO 9000
 +2720 PTR -0.8 0.7
 # 6. Fin du tutoriel : menu libre, puis case « Combat » (en haut à droite) et suite des menus jusqu'au choix de l'équipe
 WAIT
-IMG recomp/tools/refs/menu_libre.bmp 8
+MIN 0
 CLICK 70 8
-TMO 4000
+WPTR -0.8 0.7
+OSC -0.5 0.75
+TMO 9000
 +30 PTR 0.713 -0.56
-+60 A 30
++70 A 30
 TMO 5000
-+30 PTR -0.26 0.53
++30 PTR 0.33 -0.30
 +60 A 30
 TMO 12000
 +30 A 30
-TMO 8000
+TMO 6000
 +30 A 30
-TMO 20000
+TMO 6000
++30 PTR -0.3 0.3
++60 A 30
+TMO 15000
