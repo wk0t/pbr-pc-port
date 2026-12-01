@@ -108,15 +108,26 @@ int force_dto_bt(ppc_ctx* c) {
 /* Crochet d'entrée du constructeur du BattleSystem (fn_803AB534, hle.txt) : ApplicationManager_Args
  * renvoie le global 0x80630018 (le DTO courant) ; DTO[0] = battleType, lu au case 3 pour créer les
  * battlers. Le réécrire ici force le type AVANT le dimensionnement (setup 2v2 complet). */
+static int g_force_bt_ctor_logged;
 int force_battle_sys_type(ppc_ctx* c) {
     static int bt = -1;
     if (bt < 0) { const char* e = getenv("PBR_FORCE_BT"); bt = e ? atoi(e) : 0; }
     if (bt) {
-        uint32_t dto = rd32(0x80630018u);
-        if (dto >= 0x80000000u && dto < 0x94000000u) {
-            static int n;
-            if (n++ < 6) hle_log("[force_bt] ctor DTO=%08X type=%u -> %d\n", dto, rd32(dto), bt);
-            wr32(dto, (uint32_t)bt);
+        /* Le DTO du combat se lit via le global lbl_806405F4 (struct Unk806405F4 : +0 battleType, +4 dto),
+         * PAS via 0x80630018. fn_803D9D1C copie sUnk806405F4->battleType dans dto->battleType (DSbridge.cpp:461)
+         * AVANT d'appeler ce crochet : on réécrit les deux ici, avant que BattleSys_New (inliné dans le corps)
+         * ne dimensionne les battlers depuis dto->battleType. Ce crochet tourne à chaque frame de combat :
+         * journalisation unique (un log par frame noierait le journal). */
+        uint32_t s = rd32(0x806405F4u);
+        if (s >= 0x80000000u && s < 0x94000000u) {
+            uint32_t dto = rd32(s + 4);
+            if (!g_force_bt_ctor_logged) {
+                g_force_bt_ctor_logged = 1;
+                hle_log("[force_bt] ctor struct=%08X battleType=%u dto=%08X dtoType=%u -> %d\n",
+                        s, rd32(s), dto, dto >= 0x80000000u && dto < 0x94000000u ? rd32(dto) : 0, bt);
+            }
+            wr32(s, (uint32_t)bt);
+            if (dto >= 0x80000000u && dto < 0x94000000u) wr32(dto, (uint32_t)bt);
         }
     }
     return 0;
