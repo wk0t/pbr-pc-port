@@ -15,6 +15,9 @@ addr: 0x802EA66C NANDCheckAsync
 # Test de connexion Internet de la CWF (requête NAS via /dev/net/ip/top, fn_802F60C4) : sous PBR_NET=1,
 # réussi localement (pas de serveurs Nintendo) ; sinon échec -0x4c comme avant (erreur 50199).
 addr: 0x802F60C4 NetConnTest
+# DWC (Wi-Fi) : émulation locale sous PBR_NET=1 (serveurs Nintendo fermés) — succès local + rappel result=0.
+addr: 0x80322260 DWC_LoginAsync
+addr: 0x803223C4 DWC_UpdateServersAsync
 # Bibliothèque DSP (sans nom dans symbols.txt) : voir hle_audio.c.
 addr: 0x8029AF00 DSPCheckInit
 addr: 0x8029AE40 DSPInit

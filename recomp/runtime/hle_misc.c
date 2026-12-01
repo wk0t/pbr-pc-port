@@ -187,6 +187,40 @@ HLE(__ios_Ipc2) {
     }
 }
 
+/* --- DWC (Wi-Fi) : émulation locale sous PBR_NET=1 -----------------------------
+ * Les serveurs Nintendo WFC sont fermés. DWC_LoginAsync (0x80322260) et DWC_UpdateServersAsync
+ * (0x803223C4) sont remplacés : succès local, le rappel est appelé peu après avec result=0
+ * (fn_80264E14 / fn_80264ED8 font avancer la machine d'état WiFiNetwork). Le matchmaking
+ * (ConnectToAnybody/SetupGameServer) reste à brancher sur un transport UDP local. */
+typedef struct { uint32_t cb, a, self; } dwc_cb_t;
+static void dwc_call_cb(void* p) {
+    dwc_cb_t* q = (dwc_cb_t*)p;
+    if (q->cb >= 0x80000000u && q->cb < 0x94000000u) irq_call(q->cb, 0, q->a, q->self);   /* cb(result=0, a, self) */
+    free(q);
+}
+static void dwc_sched_cb(uint32_t cb, uint32_t a, uint32_t self) {
+    dwc_cb_t* q = (dwc_cb_t*)malloc(sizeof *q);
+    if (!q) return;
+    q->cb = cb; q->a = a; q->self = self;
+    sched_post(host_now_us() + 5000, dwc_call_cb, q);
+}
+/* s32 DWC_LoginAsync(work, pid, cb, param) : r3=work r4=pid r5=cb r6=param */
+HLE(DWC_LoginAsync) {
+    if (!netemu_on()) { RET((uint32_t)-1); return; }
+    uint32_t cb = ARG(2), param = ARG(3);
+    hle_log("[dwc] LoginAsync cb=%08X param=%08X -> succes local\n", cb, param);
+    dwc_sched_cb(cb, 1, param);
+    RET(0);
+}
+/* s32 DWC_UpdateServersAsync(a, cb1, self1, cb2, self2, cb3, self3) : r3=a r4=cb1 r5=self1 ... */
+HLE(DWC_UpdateServersAsync) {
+    if (!netemu_on()) { RET((uint32_t)-1); return; }
+    uint32_t cb1 = ARG(1), self1 = ARG(2);
+    hle_log("[dwc] UpdateServersAsync cb1=%08X self=%08X -> succes local\n", cb1, self1);
+    dwc_sched_cb(cb1, 0, self1);
+    RET(0);
+}
+
 /* Audio : voir hle_audio.c (AX du jeu exécuté, DSP et AI émulés). */
 
 /* Bouton Reset / alimentation : jamais pressé (le vrai code interroge le périphérique STM d'IOS à chaque appel). */
