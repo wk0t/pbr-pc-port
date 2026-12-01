@@ -25,6 +25,12 @@ addr: 0x8029AE2C DSPSendMailToDSP
 
 # Crochet d'entree : la reverberation AXFX (code du jeu recompile) est executee par un fil hote dedie (ax_aux.c) pour liberer le fil CPU.
 entry-hook: 0x802928E4 aux_offload
+# Crochet d'entree TEST (PBR_FORCE_BT, inactif par defaut) : FieldBattleDTO_New recoit le battleType dans r3
+# et le pose en DTO[0] ; le réécrire ici force le type AVANT BattleSystem_New (setup complet 2v2).
+entry-hook: 0x803DA174 force_dto_bt
+# Même test au niveau du constructeur du BattleSystem (fn_803AB534) : ApplicationManager_Args lit le
+# global 0x80630018 ; réécrire DTO[0] à chaque entrée force le type AVANT le case 3 (création des battlers).
+entry-hook: 0x803AB534 force_battle_sys_type
 
 stub-re: ^(EXI|SI)[A-Z]
 stub-re: ^AI[A-Z]

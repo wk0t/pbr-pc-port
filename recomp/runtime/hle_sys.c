@@ -96,6 +96,31 @@ extern int g_paused;
  * une image de retard, le retrace n'est plus reprogrammé toutes les 500 µs (attente active du planificateur, qui ralentissait le fil GP sur
  * un cœur partagé) : le fil GP le relance dès qu'il termine une image (vi_gp_frame_done), avec un repli à 4 ms. */
 static volatile LONG rt_gen, rt_armed;
+/* Crochet d'entrée de FieldBattleDTO_New (0x803DA174, hle.txt) : PBR_FORCE_BT=val réécrit le type de
+ * combat (r3 -> DTO[0]) AVANT la construction du BattleSystem, pour exercer le setup complet 2v2.
+ * Inactif par défaut. */
+int force_dto_bt(ppc_ctx* c) {
+    static int bt = -1;
+    if (bt < 0) { const char* e = getenv("PBR_FORCE_BT"); bt = e ? atoi(e) : 0; }
+    if (bt) { static int n; if (n++ < 4) hle_log("[force_bt] DTO_New r3=%08X r4=%08X -> %d\n", c->r[3], c->r[4], bt); c->r[4] = (uint32_t)bt; }
+    return 0;   /* laisser le corps s'exécuter */
+}
+/* Crochet d'entrée du constructeur du BattleSystem (fn_803AB534, hle.txt) : ApplicationManager_Args
+ * renvoie le global 0x80630018 (le DTO courant) ; DTO[0] = battleType, lu au case 3 pour créer les
+ * battlers. Le réécrire ici force le type AVANT le dimensionnement (setup 2v2 complet). */
+int force_battle_sys_type(ppc_ctx* c) {
+    static int bt = -1;
+    if (bt < 0) { const char* e = getenv("PBR_FORCE_BT"); bt = e ? atoi(e) : 0; }
+    if (bt) {
+        uint32_t dto = rd32(0x80630018u);
+        if (dto >= 0x80000000u && dto < 0x94000000u) {
+            static int n;
+            if (n++ < 6) hle_log("[force_bt] ctor DTO=%08X type=%u -> %d\n", dto, rd32(dto), bt);
+            wr32(dto, (uint32_t)bt);
+        }
+    }
+    return 0;
+}
 static void retrace_tick(void* arg);
 static void rt_post(uint64_t when) { LONG g = InterlockedIncrement(&rt_gen); sched_post(when, retrace_tick, (void*)(intptr_t)g); }
 void vi_gp_frame_done(void) { if (rt_armed && InterlockedExchange(&rt_armed, 0)) rt_post(host_now_us()); }   /* fil GP */
@@ -125,6 +150,9 @@ static void retrace_tick(void* arg) {
             uint32_t bs = rd32(0x806405C0u);
             if (bs >= 0x80000000u && bs < 0x94000000u && rd32(bs + 0x23C0u) != 0)   /* battleInitialized */
                 wr32(bs + 0x2C, (uint32_t)bt);
+            /* Ne PAS forcer le compteur de battlers (0x44) après init : le tableau n'a que 2 entrées
+             * en solo, forcer 4 plante la logique (gel observé, run bt7). Le setup 2v2 complet exige
+             * de patcher le DTO AVANT le constructeur (voir force_battle_sys_type / force_dto_bt). */
         }
     }
     if (vi_retraces <= 4) hle_log("[vi] retrace %u pre=%08X post=%08X fb=%08X\n", vi_retraces, vi_pre_cb, vi_post_cb, vi_next_fb);
