@@ -15,5 +15,7 @@ PBR-Launcher.exe
 python313.dll
 ucrtbase.dll
 VCRUNTIME140.dll
+vcruntime140.dll
+vcruntime140_1.dll
 /runtime/
 /mods/

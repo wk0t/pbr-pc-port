@@ -153,12 +153,17 @@ def build_runtime():
         shutil.rmtree(RT)
     os.makedirs(RT)
     dlls = os.path.join(PY, "DLLs")
-    # python313.dll à la racine du paquet (à côté de l'exe, comme python.exe) + runtime C
+    # python313.dll à la racine du paquet (à côté de l'exe, comme python.exe) + runtime VC++ de Python (sans copier System32\ucrtbase.dll, composant OS Windows 10/11).
     shutil.copy2(os.path.join(PY, "python313.dll"), os.path.join(ROOT, "python313.dll"))
-    for f in ("ucrtbase.dll", "VCRUNTIME140.dll"):   # aussi présents dans System32 ; embarqués par précaution
-        s = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", f)
-        if os.path.isfile(s):
-            shutil.copy2(s, os.path.join(ROOT, f))
+    for f in ("vcruntime140.dll", "vcruntime140_1.dll"):
+        for base in (PY, os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32")):
+            s = os.path.join(base, f)
+            if os.path.isfile(s):
+                shutil.copy2(s, os.path.join(ROOT, f))
+                break
+    stale_ucrt = os.path.join(ROOT, "ucrtbase.dll")
+    if os.path.isfile(stale_ucrt):
+        os.remove(stale_ucrt)
     # extensions et DLL de support dans runtime\DLLs (chargées par leur chemin complet)
     os.makedirs(os.path.join(RT, "DLLs"))
     for f in sorted(os.listdir(dlls)):

@@ -765,7 +765,8 @@ class App(tk.Tk if tk else object):
         self._logline("Installation du compilateur par winget ...")
 
         def work():
-            r = subprocess.run(["winget", "install", "-e", "--id", "BrechtSanders.WinLibs.POSIX.UCRT", "--accept-package-agreements", "--accept-source-agreements"], capture_output=True, text=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            r = subprocess.run(["winget", "install", "-e", "--id", "BrechtSanders.WinLibs.POSIX.UCRT", "--accept-package-agreements", "--accept-source-agreements"],
+                               capture_output=True, text=True, encoding="utf-8", errors="replace", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             self._logline((r.stdout or "")[-600:] + (r.stderr or "")[-300:])
             self.after(0, self._refresh)
         threading.Thread(target=work, daemon=True).start()
@@ -834,8 +835,16 @@ class App(tk.Tk if tk else object):
 
 
 def attach_console():
-    """Exe PyInstaller sans fenêtre (--windowed) : sys.stdout vaut None. Quand un programme (RecompLauncher) fournit des tubes, on les
-    reprend pour que --prepare et --status écrivent quelque chose ; lancé par un double clic, rien ne change."""
+    """Force UTF-8 (errors='replace') sur stdout/stderr et rattache les tubes de RecompLauncher si sys.stdout vaut None.
+    Évite tout UnicodeEncodeError sur Windows Single Language non-CP1252 lorsque les tubes sont redirigés."""
+    for name in ("stdout", "stderr"):
+        for attr in (name, "__" + name + "__"):
+            s = getattr(sys, attr, None)
+            if s is not None and hasattr(s, "reconfigure"):
+                try:
+                    s.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
+                except (OSError, AttributeError, ValueError):
+                    pass
     if sys.stdout is not None and sys.__stdout__ is not None:
         return
     try:
@@ -844,6 +853,8 @@ def attach_console():
         k32 = ctypes.windll.kernel32
         k32.GetStdHandle.restype = ctypes.c_void_p
         for name, std in (("stdout", -11), ("stderr", -12)):
+            if getattr(sys, name, None) is not None and getattr(sys, "__" + name + "__", None) is not None:
+                continue
             h = k32.GetStdHandle(std)
             if h and h != ctypes.c_void_p(-1).value:
                 f = os.fdopen(msvcrt.open_osfhandle(h, os.O_WRONLY), "w", encoding="utf-8", errors="replace", buffering=1)
@@ -854,9 +865,13 @@ def attach_console():
 
 
 # Avancement de --prepare pour RecompLauncher (lignes « progress 0.4 Texte ») : repères selon les messages de pbr_core.
-PROGRESS_MARKS = (("Extraction", 0.05, "Extracting your disc"), ("Dossier déjà extrait", 0.2, "Using your extracted folder"),
+PROGRESS_MARKS = (("Téléchargement de nodtool", 0.03, "Downloading disc extractor (nodtool)"),
+                  ("Extraction", 0.05, "Extracting your disc"), ("Dossier déjà extrait", 0.2, "Using your extracted folder"),
                   ("Disque déjà extrait", 0.2, "Disc already extracted"), ("Téléchargement de symbols", 0.22, "Downloading symbols.txt"),
                   ("Génération du code C", 0.25, "Generating C code from main.dol"), ("Code C déjà généré", 0.4, "C code already generated"),
+                  ("Téléchargement du compilateur MinGW-w64", 0.405, "Downloading MinGW-w64 compiler (first time only)"),
+                  ("Extraction du compilateur MinGW-w64", 0.412, "Extracting MinGW-w64 compiler"),
+                  ("Installation du compilateur MinGW-w64", 0.415, "Installing MinGW-w64 compiler"),
                   ("Compilation de pbr_recomp.exe", 0.42, "Compiling the game (about 10 minutes)"),
                   ("Compilation de pbr_recomp_v3.exe", 0.7, "Compiling the AVX2 version"),
                   ("Exécutable déjà compilé", 0.98, "Already built"), ("Optimisation guidée", 0.9, "Profile-guided optimisation"),
@@ -869,8 +884,26 @@ def progress_line(msg):
             return "progress %g %s" % (frac, text)
     m = re.search(r"(\d+) ?%", msg)
     if m and msg.strip().endswith("%") and msg.strip()[:-1].strip().isdigit():   # avancement de l'extraction ISO (« 35 % »)
-        return "progress %.3f Extracting your disc (%s %%)" % (0.05 + 0.15 * int(m.group(1)) / 100.0, m.group(1))
+        return "progress %.3f Working (%s %%)" % (0.05 + 0.15 * int(m.group(1)) / 100.0, m.group(1))
     return None
+
+
+def _open_prepare_log():
+    """Ouvre launcher/pbr-prepare.log (avec rotation .1.log/.2.log) pour que RecompLauncher dispose toujours d'un journal."""
+    try:
+        os.makedirs(core.HERE, exist_ok=True)
+        path = os.path.join(core.HERE, "pbr-prepare.log")
+        for k in (2, 1):
+            older = os.path.join(core.HERE, "pbr-prepare.%d.log" % k)
+            newer = path if k == 1 else os.path.join(core.HERE, "pbr-prepare.%d.log" % (k - 1))
+            try:
+                if os.path.isfile(newer):
+                    os.replace(newer, older)
+            except OSError:
+                pass
+        return open(path, "w", encoding="utf-8", errors="replace", buffering=1)
+    except OSError:
+        return None
 
 
 def game_arg(argv):
@@ -895,38 +928,78 @@ def cli(argv):
             print(("OK  " if ok else "KO  ") + n + ((" — " + d) if d else ""))
         return 0
     if "--prepare" in argv:
-        image = game_arg(argv)
-        if image and os.environ.get("RECOMPLAUNCHER") == "1" and os.path.isdir(image):
-            # RecompLauncher : le jeu doit rester jouable sans la copie du joueur (keeps_copy) ; un dossier extrait est donc copié dans game/
-            found = core._locate_game_dir(image)
-            if found and not core.check_game_dir(core.GAME_DIR)[0]:
-                print("progress 0.05 Copying your extracted folder", flush=True)
-                import shutil
-                tmp = core.GAME_DIR + ".part"
-                shutil.rmtree(tmp, ignore_errors=True)
-                shutil.copytree(found, tmp)
-                shutil.rmtree(core.GAME_DIR, ignore_errors=True)
-                os.replace(tmp, core.GAME_DIR)
-            if found:
-                image = core.GAME_DIR
-        if image:
-            cfg["image"] = image
-            core.save_config(cfg)
+        plog = _open_prepare_log()
 
         def out(m):
-            o = sys.__stdout__
+            if plog is not None:
+                try:
+                    plog.write(m + "\n")
+                    plog.flush()
+                except OSError:
+                    pass
+            o = sys.__stdout__ or sys.stdout
             if o is None:
                 return
             pl = progress_line(m)
             if pl:
                 print(pl, file=o, flush=True)
             print(m, file=o, flush=True)   # sys.__stdout__ : la sortie de gen/build est redirigée vers ce journal pendant les étapes
+
+        def out_err(m):
+            out(m)
+            e = sys.__stderr__ or sys.stderr
+            if e is not None and e is not (sys.__stdout__ or sys.stdout):
+                try:
+                    print(m, file=e, flush=True)
+                except OSError:
+                    pass
+
         try:
+            image = game_arg(argv)
+            if image and os.environ.get("RECOMPLAUNCHER") == "1" and os.path.isdir(image):
+                # RecompLauncher : le jeu doit rester jouable sans la copie du joueur (keeps_copy) ; un dossier extrait est donc copié dans game/
+                found = core._locate_game_dir(image)
+                if found and os.path.abspath(found) != os.path.abspath(core.GAME_DIR) and not core.check_game_dir(core.GAME_DIR)[0]:
+                    out("progress 0.05 Copying your extracted folder")
+                    import shutil
+                    tmp = core.GAME_DIR + ".part"
+                    shutil.rmtree(tmp, ignore_errors=True)
+                    shutil.copytree(found, tmp)
+                    shutil.rmtree(core.GAME_DIR, ignore_errors=True)
+                    core._move_dir_retry(tmp, core.GAME_DIR)
+                if found:
+                    image = core.GAME_DIR
+            if image:
+                cfg["image"] = image
+                core.save_config(cfg)
             core.prepare(cfg, out)
+            return 0
         except core.PrepareError as e:
-            print("ERREUR : " + str(e), file=sys.__stdout__ or sys.stderr, flush=True)
+            out_err("ERREUR : " + str(e))
             return 1
-        return 0
+        except Exception as e:   # noqa: BLE001
+            import traceback
+            tb = traceback.format_exc()
+            out_err("ERREUR inattendue / Unexpected error : " + repr(e))
+            if plog is not None:
+                try:
+                    plog.write(tb + "\n")
+                    plog.flush()
+                except OSError:
+                    pass
+            e_stream = sys.__stderr__ or sys.stderr or sys.__stdout__ or sys.stdout
+            if e_stream is not None:
+                try:
+                    print(tb, file=e_stream, flush=True)
+                except OSError:
+                    pass
+            return 1
+        finally:
+            if plog is not None:
+                try:
+                    plog.close()
+                except OSError:
+                    pass
     if "--print-cmd" in argv:
         cmd, env = core.build_command(cfg)
         print(" ".join(f'"{c}"' if " " in c else c for c in cmd), "| PBR_GXTHREAD=" + env["PBR_GXTHREAD"])

@@ -48,6 +48,11 @@ DOL_SHA1 = "ffcd539d239722b8bb27e45c9ad4aacc818c8933"                   # main.d
 SYMBOLS_URL = "https://raw.githubusercontent.com/pbr-ret/pbr-decomp/2f00145d6b48689c2d182c409828b13cdf1e55f8/config/RPBP01/symbols.txt"
 SYMBOLS_SHA256 = "6103c6c326572b5163d422d931f994ce1e936b79e7fbad7e75e873f7cae184b4"
 SYMBOLS_PATHS = [os.path.join(ROOT, "build", "symbols.txt"), os.path.join(ROOT, "research", "pbr-decomp", "config", "RPBP01", "symbols.txt")]
+TOOLS_DIR = os.path.join(ROOT, "build", "tools")                        # outils portables téléchargés à la demande (nodtool, MinGW-w64)
+NODTOOL_URL = "https://github.com/encounter/nod/releases/download/v2.0.0-alpha.12/nodtool-windows-x86_64.exe"
+NODTOOL_SHA256 = "f65de62c44f0ad5d179eff85bd1e92099713ffacbf717f651fb761129a25c7bc"
+WINLIBS_URL = "https://github.com/brechtsanders/winlibs_mingw/releases/download/16.2.0posix-23.1.3-14.0.0-ucrt-r3/winlibs-x86_64-posix-seh-gcc-16.2.0-mingw-w64ucrt-14.0.0-r3.zip"
+WINLIBS_SHA256 = "3c69305081e4a647144339a936244fcf7d3d9e558319e1ad7be2cd2886d4b6a1"
 
 DEFAULT_CONFIG = {"image": "", "dolphin_tool": "", "gcc": "", "window": [1024, 768], "gx_thread": True, "pgo": False, "minimize": True, "mods": True, "texdump": False,
                   "mods_dir": "", "extra_args": "", "net_enable": False, "net_port": 27900, "net_peer": "", "ds_save": ""}   # mods_dir : dossier de packs (PBR_MODS) ; net_* : Wi-Fi UDP PC-à-PC ; ds_save : sauvegarde DS Gen 4 (.sav/.dsv)
@@ -228,7 +233,7 @@ def list_pads(log=print):
     if not exe:
         return "Exécutable du jeu introuvable : lancez d'abord « Préparer le jeu »."
     try:
-        r = subprocess.run([exe, "--padlist"], capture_output=True, text=True, timeout=30,
+        r = subprocess.run([exe, "--padlist"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         return (r.stdout or "") + (r.stderr or "")
     except Exception as e:   # noqa: BLE001
@@ -245,27 +250,230 @@ def cpu_has_avx2():
         return False
 
 
+def _reg_dolphin_dirs():
+    """Cherche Dolphin dans les clés de désinstallation du registre Windows."""
+    dirs = []
+    try:
+        import winreg
+    except ImportError:
+        return dirs
+    for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        for sub in (r"Software\Microsoft\Windows\CurrentVersion\Uninstall",
+                    r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"):
+            try:
+                with winreg.OpenKey(hive, sub) as k:
+                    i = 0
+                    while True:
+                        try:
+                            name = winreg.EnumKey(k, i)
+                        except OSError:
+                            break
+                        i += 1
+                        if "dolphin" not in name.lower():
+                            continue
+                        try:
+                            with winreg.OpenKey(k, name) as sk:
+                                for val in ("InstallLocation", "DisplayIcon"):
+                                    try:
+                                        p, _ = winreg.QueryValueEx(sk, val)
+                                        if p:
+                                            p = str(p).split(",")[0].strip().strip('"')
+                                            dirs.append(os.path.dirname(p) if p.lower().endswith(".exe") else p)
+                                    except OSError:
+                                        pass
+                        except OSError:
+                            pass
+            except OSError:
+                pass
+    return dirs
+
+
 def find_dolphin_tool(cfg=None):
     cands = [(cfg or {}).get("dolphin_tool", ""), shutil.which("DolphinTool") or ""]
+    cands += glob.glob(os.path.join(TOOLS_DIR, "**", "DolphinTool.exe"), recursive=True)
+    for d in _reg_dolphin_dirs():
+        cands.append(os.path.join(d, "DolphinTool.exe"))
     for base in (os.environ.get("ProgramFiles", ""), os.environ.get("ProgramFiles(x86)", ""), os.environ.get("LOCALAPPDATA", "")):
         if base:
             cands += glob.glob(os.path.join(base, "Dolphin*", "DolphinTool.exe")) + glob.glob(os.path.join(base, "Programs", "Dolphin*", "DolphinTool.exe"))
+    la = os.environ.get("LOCALAPPDATA", "")
+    if la:
+        cands += glob.glob(os.path.join(la, "Microsoft", "WinGet", "Packages", "*Dolphin*", "**", "DolphinTool.exe"), recursive=True)
+    up = os.environ.get("USERPROFILE", "")
+    if up:
+        for sub in ("Downloads", "Desktop", "Documents"):
+            cands += glob.glob(os.path.join(up, sub, "Dolphin*", "DolphinTool.exe"))
+        cands += glob.glob(os.path.join(up, "scoop", "apps", "dolphin*", "current", "DolphinTool.exe"))
+    cands += glob.glob(r"C:\Dolphin*\DolphinTool.exe") + glob.glob(r"C:\Emulators\Dolphin*\DolphinTool.exe")
     for c in cands:
+        if c and os.path.isfile(c):
+            return os.path.realpath(c)
+    return ""
+
+
+def find_nodtool():
+    for c in (shutil.which("nodtool") or "", os.path.join(TOOLS_DIR, "nodtool.exe")):
         if c and os.path.isfile(c):
             return c
     return ""
+
+
+def _download_verified(url, expected_sha256, dst, label, log, cancel=lambda: False):
+    """Télécharge url vers dst par blocs avec progression, annulation et contrôle SHA-256."""
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    part = dst + ".part"
+    req = urllib.request.Request(url, headers={"User-Agent": "pbr-pc-port/" + VERSION})
+    h = hashlib.sha256()
+    try:
+        with urllib.request.urlopen(req, timeout=120) as r, open(part, "wb") as f:
+            total = int(r.headers.get("Content-Length") or 0)
+            done = 0
+            last = -1
+            while True:
+                if cancel():
+                    raise PrepareError("Téléchargement annulé / Download cancelled.")
+                blk = r.read(256 * 1024)
+                if not blk:
+                    break
+                f.write(blk)
+                h.update(blk)
+                done += len(blk)
+                if total > 0:
+                    pc = done * 100 // total
+                    if pc != last and pc % 5 == 0:
+                        last = pc
+                        log(f"  {pc} %")
+    except PrepareError:
+        try:
+            os.remove(part)
+        except OSError:
+            pass
+        raise
+    except Exception as e:
+        try:
+            os.remove(part)
+        except OSError:
+            pass
+        raise PrepareError(f"Téléchargement de {label} impossible / Failed to download {label} ({e}).")
+    if h.hexdigest() != expected_sha256:
+        try:
+            os.remove(part)
+        except OSError:
+            pass
+        raise PrepareError(f"Empreinte SHA-256 invalide pour {label} / Checksum mismatch for {label}.")
+    os.replace(part, dst)
+    return dst
+
+
+def ensure_nodtool(log, cancel=lambda: False):
+    p = find_nodtool()
+    if p:
+        return p
+    log("Téléchargement de nodtool (extracteur de disque Wii open-source, 3,4 Mo) ...")
+    return _download_verified(NODTOOL_URL, NODTOOL_SHA256, os.path.join(TOOLS_DIR, "nodtool.exe"), "nodtool", log, cancel)
 
 
 def find_gcc(cfg=None):
     cands = [(cfg or {}).get("gcc", ""), os.environ.get("PBR_GCC", ""), shutil.which("gcc") or ""]
-    cands += [r"C:\mingw64\bin\gcc.exe", r"C:\msys64\ucrt64\bin\gcc.exe", r"C:\msys64\mingw64\bin\gcc.exe", r"C:\w64devkit\bin\gcc.exe"]
+    cands += [os.path.join(TOOLS_DIR, "mingw64", "bin", "gcc.exe")]
+    cands += glob.glob(os.path.join(TOOLS_DIR, "*", "bin", "gcc.exe"))
+    cands += [r"C:\mingw64\bin\gcc.exe", r"C:\msys64\ucrt64\bin\gcc.exe", r"C:\msys64\mingw64\bin\gcc.exe",
+              r"C:\w64devkit\bin\gcc.exe", r"C:\llvm-mingw\bin\gcc.exe"]
     la = os.environ.get("LOCALAPPDATA", "")
     if la:
-        cands += glob.glob(os.path.join(la, "Microsoft", "WinGet", "Packages", "BrechtSanders.WinLibs*", "mingw64", "bin", "gcc.exe"))
+        cands += glob.glob(os.path.join(la, "Microsoft", "WinGet", "Packages", "*WinLibs*", "**", "bin", "gcc.exe"), recursive=True)
+        cands += glob.glob(os.path.join(la, "Microsoft", "WinGet", "Packages", "*mingw*", "**", "bin", "gcc.exe"), recursive=True)
+        cands += glob.glob(os.path.join(la, "Microsoft", "WinGet", "Packages", "*w64devkit*", "**", "bin", "gcc.exe"), recursive=True)
+        cands.append(os.path.join(la, "Microsoft", "WinGet", "Links", "gcc.exe"))
+    up = os.environ.get("USERPROFILE", "")
+    if up:
+        cands += glob.glob(os.path.join(up, "scoop", "apps", "mingw*", "current", "bin", "gcc.exe"))
+        cands.append(os.path.join(up, "scoop", "shims", "gcc.exe"))
+    cands += glob.glob(r"C:\ProgramData\chocolatey\lib\mingw\**\bin\gcc.exe", recursive=True)
     for c in cands:
         if c and os.path.isfile(c):
-            return c
+            return os.path.realpath(c)
     return ""
+
+
+def ensure_gcc(cfg, log, cancel=lambda: False):
+    """Trouve MinGW-w64 gcc.exe ou l'installe automatiquement (WinLibs portable dans build/tools/, repli winget)."""
+    gcc = find_gcc(cfg)
+    if gcc:
+        return gcc
+    log("Téléchargement du compilateur MinGW-w64 portable (WinLibs, première installation uniquement) ...")
+    zip_path = os.path.join(TOOLS_DIR, "winlibs.zip")
+    dl_err = ""
+    try:
+        _download_verified(WINLIBS_URL, WINLIBS_SHA256, zip_path, "MinGW-w64 (WinLibs)", log, cancel)
+        log("Extraction du compilateur MinGW-w64 ...")
+        import zipfile
+        tmp_dir = os.path.join(TOOLS_DIR, "_mingw_part")
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        with zipfile.ZipFile(zip_path) as z:
+            members = z.infolist()
+            for idx, m in enumerate(members):
+                if idx % 200 == 0 and cancel():
+                    raise PrepareError("Extraction du compilateur annulée / Compiler extraction cancelled.")
+                z.extract(m, tmp_dir)
+        dst_dir = os.path.join(TOOLS_DIR, "mingw64")
+        shutil.rmtree(dst_dir, ignore_errors=True)
+        src_sub = os.path.join(tmp_dir, "mingw64")
+        _move_dir_retry(src_sub if os.path.isdir(src_sub) else tmp_dir, dst_dir)
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+    except PrepareError as e:
+        dl_err = str(e)
+        if "annul" in dl_err.lower() or "cancel" in dl_err.lower():
+            raise
+        log("Téléchargement direct de MinGW-w64 échoué : " + dl_err)
+    except Exception as e:   # noqa: BLE001
+        dl_err = str(e)
+        log("Extraction de MinGW-w64 échouée : " + dl_err)
+    finally:
+        try:
+            if os.path.isfile(zip_path):
+                os.remove(zip_path)
+        except OSError:
+            pass
+    gcc = find_gcc(cfg)
+    if gcc:
+        return gcc
+    if shutil.which("winget"):
+        log("Installation du compilateur MinGW-w64 par winget ...")
+        try:
+            r = subprocess.run(
+                ["winget", "install", "-e", "--id", "BrechtSanders.WinLibs.POSIX.UCRT",
+                 "--accept-package-agreements", "--accept-source-agreements", "--silent"],
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=900,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            if r.returncode:
+                log("winget (code %d) : %s" % (r.returncode, ((r.stdout or "") + (r.stderr or ""))[-400:].strip()))
+        except Exception as e:   # noqa: BLE001
+            log("winget indisponible : " + str(e))
+        gcc = find_gcc(cfg)
+        if gcc:
+            return gcc
+    raise PrepareError(
+        "Compilateur MinGW-w64 (gcc.exe) introuvable et installation automatique impossible / "
+        "MinGW-w64 compiler (gcc.exe) not found and automatic install failed. "
+        "Installez MinGW-w64 (winget install BrechtSanders.WinLibs.POSIX.UCRT) ou indiquez gcc.exe dans PBR-Launcher."
+        + ((" (" + dl_err + ")") if dl_err else "")
+    )
+
+
+def _move_dir_retry(src, dst):
+    """Déplace un dossier avec plusieurs essais (Windows Defender peut verrouiller brièvement un exécutable fraîchement extrait)."""
+    import time
+    last = None
+    for _ in range(6):
+        try:
+            shutil.move(src, dst)
+            return
+        except OSError as e:
+            last = e
+            time.sleep(0.5)
+    raise last
 
 
 def find_symbols():
@@ -381,12 +589,17 @@ def extract_image(image, cfg, log, cancel=lambda: False):
             sys.path.remove(HERE)
     if not done:
         tool = find_dolphin_tool(cfg)
-        if not tool:
-            raise PrepareError("Aucun moyen d'extraire l'image : installez Dolphin (DolphinTool.exe est détecté automatiquement, ou indiquez son chemin), "
-                               "ou extrayez le disque vous-même (Dolphin : clic droit > Propriétés > Système de fichiers > extraire) puis choisissez le dossier. "
-                               "Pour une ISO, vous pouvez aussi fournir votre clé commune Wii dans launcher/common-key.txt.")
-        log("Extraction par DolphinTool (cela peut prendre plusieurs minutes) ...")
-        proc = subprocess.Popen([tool, "extract", "-i", image, "-o", tmp, "-g", "-q"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        if tool:
+            log("Extraction par DolphinTool (cela peut prendre plusieurs minutes) ...")
+            cmd = [tool, "extract", "-i", image, "-o", tmp, "-g", "-q"]
+            tool_name = "DolphinTool"
+        else:
+            nod = ensure_nodtool(log, cancel)
+            log("Extraction par nodtool (cela peut prendre plusieurs minutes) ...")
+            cmd = [nod, "--no-color", "extract", "-q", "-p", "data", image, tmp]
+            tool_name = "nodtool"
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         while True:
             try:
                 out, _ = proc.communicate(timeout=0.5)
@@ -398,12 +611,12 @@ def extract_image(image, cfg, log, cancel=lambda: False):
                     shutil.rmtree(tmp, ignore_errors=True)
                     raise PrepareError("Extraction annulée.")
         if proc.returncode:
-            raise PrepareError("DolphinTool a échoué : " + (out or "")[-400:])
+            raise PrepareError(f"{tool_name} a échoué / {tool_name} failed : " + (out or "")[-400:])
     found = _locate_game_dir(tmp)
     if not found:
         raise PrepareError("L'extraction n'a produit ni sys/main.dol ni files/.")
     shutil.rmtree(GAME_DIR, ignore_errors=True)
-    shutil.move(found, GAME_DIR)
+    _move_dir_retry(found, GAME_DIR)
     shutil.rmtree(tmp, ignore_errors=True)
     return GAME_DIR
 
@@ -477,11 +690,8 @@ def generate(symbols, log, gdir=None):
         raise PrepareError("La génération du code C a échoué (code %d)." % rc)
 
 
-def compile_game(cfg, log):
-    gcc = find_gcc(cfg)
-    if not gcc:
-        raise PrepareError("Compilateur MinGW-w64 introuvable. Installez-le (winget install BrechtSanders.WinLibs.POSIX.UCRT, ou w64devkit / MSYS2) "
-                           "ou indiquez le chemin de gcc.exe dans le lanceur.")
+def compile_game(cfg, log, cancel=lambda: False):
+    gcc = ensure_gcc(cfg, log, cancel)
     env = {"PBR_GCC": gcc, "PATH": os.path.dirname(gcc) + os.pathsep + os.environ.get("PATH", "")}
     variants = [([], "pbr_recomp.exe")] + ([(["--arch", "v3"], "pbr_recomp_v3.exe")] if cpu_has_avx2() else [])
     for extra, exe in variants:
@@ -605,7 +815,7 @@ def prepare(cfg, log, cancel=lambda: False):
         if os.path.isfile(PGO_MARK):
             os.remove(PGO_MARK)
         write_stamp((cur[0], "en-cours"))   # code C à jour, exécutables en cours : une reprise ne recompile que
-        compile_game(cfg, log)
+        compile_game(cfg, log, cancel)
         write_stamp(cur)
     else:
         write_stamp(cur)

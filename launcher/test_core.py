@@ -230,14 +230,80 @@ class Tests(unittest.TestCase):
         self.assertIn("-g", calls[0])
         self.assertTrue(os.path.isfile(os.path.join(dst, "files", "gsfsys.toc")))
 
+    def test_extract_with_nodtool(self):
+        img = os.path.join(self.t, "jeu.rvz")
+        with open(img, "wb") as f:
+            f.write(b"x")
+        dst = os.path.join(self.t, "game")
+        calls = []
+
+        class FakeProc:
+            returncode = 0
+
+            def __init__(self, cmd, **kw):
+                calls.append(cmd)
+                fake_game(cmd[-1])
+
+            def communicate(self, timeout=None):
+                return "", None
+
+        with mock.patch.object(core, "GAME_DIR", dst), mock.patch.object(core, "ROOT", self.t), \
+                mock.patch.object(core, "find_dolphin_tool", return_value=""), \
+                mock.patch.object(core, "ensure_nodtool", return_value="nodtool.exe"), \
+                mock.patch.object(core.subprocess, "Popen", FakeProc):
+            core.extract_image(img, {}, lambda s: None)
+        self.assertEqual(calls[0][:5], ["nodtool.exe", "--no-color", "extract", "-q", "-p"])
+        self.assertEqual(calls[0][5], "data")
+        self.assertTrue(os.path.isfile(os.path.join(dst, "files", "gsfsys.toc")))
+
     def test_extract_without_any_tool(self):
         img = os.path.join(self.t, "jeu.rvz")
         with open(img, "wb") as f:
             f.write(b"x")
         with mock.patch.object(core, "GAME_DIR", os.path.join(self.t, "game")), mock.patch.object(core, "ROOT", self.t), \
-                mock.patch.object(core, "find_dolphin_tool", return_value=""):
+                mock.patch.object(core, "find_dolphin_tool", return_value=""), \
+                mock.patch.object(core, "ensure_nodtool", side_effect=core.PrepareError("no network")):
             with self.assertRaises(core.PrepareError):
                 core.extract_image(img, {}, lambda s: None)
+
+    def test_ensure_gcc_auto_download(self):
+        import io
+        import zipfile
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("mingw64/bin/gcc.exe", b"MZ-fake-gcc")
+        payload = buf.getvalue()
+        sha = hashlib.sha256(payload).hexdigest()
+
+        class FakeResp:
+            headers = {"Content-Length": str(len(payload))}
+
+            def __init__(self):
+                self.bio = io.BytesIO(payload)
+
+            def read(self, n=-1):
+                return self.bio.read(n)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        tools = os.path.join(self.t, "tools")
+        orig_find = core.find_gcc
+
+        def find_only_tools(cfg=None):
+            p = os.path.join(tools, "mingw64", "bin", "gcc.exe")
+            return p if os.path.isfile(p) else ""
+
+        with mock.patch.object(core, "TOOLS_DIR", tools), mock.patch.object(core, "WINLIBS_SHA256", sha), \
+                mock.patch.object(core, "find_gcc", side_effect=find_only_tools), \
+                mock.patch.object(core.urllib.request, "urlopen", lambda *a, **k: FakeResp()):
+            gcc = core.ensure_gcc({}, lambda s: None)
+        self.assertTrue(gcc.endswith(os.path.join("mingw64", "bin", "gcc.exe")))
+        self.assertTrue(os.path.isfile(gcc))
+        self.assertIsNotNone(orig_find)
 
     def test_symbols_download_checked(self):
         dst = os.path.join(self.t, "build", "symbols.txt")
