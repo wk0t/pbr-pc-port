@@ -23,7 +23,7 @@ HLE(GXGetGPStatus) {
     static uint32_t last_vi, calls;
     uint32_t vi = vi_retrace_count();
     if (vi != last_vi) { last_vi = vi; calls = 0; }
-    else if (++calls >= (spin_fix ? spin_n : 600) && sched_in_thread() && !PBR_ENVF("PBR_NOSPINSLEEP")) {
+    else if (++calls >= (uint32_t)(spin_fix ? spin_n : 600) && sched_in_thread() && !PBR_ENVF("PBR_NOSPINSLEEP")) {
         calls = 0; g_gpstatus_sleeps++; extern unsigned long long g_spin_tsc; unsigned long long t0 = __builtin_ia32_rdtsc();
         if (g_det || !spin_fix) Sleep(1); else sched_idle_wait_ms(1);   /* réveillé dès qu'une interruption ou un événement arrive */
         g_spin_tsc += __builtin_ia32_rdtsc() - t0;

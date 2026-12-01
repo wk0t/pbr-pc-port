@@ -83,6 +83,7 @@ void gp_present(void) {
     ctrl_push(C_PRESENT, NULL, NULL, NULL);
 }
 int gp_behind(void) { return g_active && frames_sub - frames_done > 1; }   /* 1 image d'avance au plus : le jeu double-tamponne ses tableaux de sommets pour ce cas (comme sur le vrai GPU) */
+int gp_in_flight(void) { return g_active ? (int)(frames_sub - frames_done) : 0; }
 
 void gp_call_sync(void (*fn)(void*), void* arg) {
     if (!g_active || gp_on_thread()) { fn(arg); return; }

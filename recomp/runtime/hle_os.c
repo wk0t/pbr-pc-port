@@ -250,7 +250,7 @@ static hthread* find_thread(uint32_t addr) {
 }
 static hthread* alloc_thread(void) {
     for (int i = 0; i < MAX_THREADS; i++) if (threads[i].state == TS_FREE) { memset(&threads[i], 0, sizeof threads[i]); if (i + 1 > thr_hi) thr_hi = i + 1; return &threads[i]; }
-    hle_log("trop de threads\n"); abort();
+    hle_log("trop de threads\n"); hle_log_flush(); abort();
 }
 
 /* Le fil GP (gp_thread.c) poste des interruptions : accès aux événements protégés par un verrou court, et réveil du planificateur au repos. */
@@ -277,7 +277,7 @@ void sched_post(uint64_t due, void (*fn)(void*), void* arg) {
         hle_log("[events] pleine : %d dus, %d futurs, derniere fn=%p\n", n_now, n_future, (void*)f0);
     }
     ev_unlock();
-    hle_log("file d'evenements pleine\n"); abort();
+    hle_log("file d'evenements pleine\n"); hle_log_flush(); abort();
 }
 void sched_unpost(void (*fn)(void*), void* arg) {
     ev_lock();

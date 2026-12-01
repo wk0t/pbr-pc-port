@@ -140,7 +140,7 @@ class App(tk.Tk if tk else object):
         st.configure("TProgressbar", background=self.pal["ACCENT"], troughcolor=self.pal["PANEL2"])
         st.configure("Pill.TLabel", background=self.pal["PANEL"], foreground="#7bd88f", font=("Segoe UI Semibold", 10), padding=(10, 4))
         st.configure("Ver.TLabel", background=self.pal["ACCENT2"], foreground="#c9d6ff", font=("Segoe UI", 9))
-        st.configure("HeadPill.TLabel", background="#2c4a86", foreground="#ffcb05", font=("Segoe UI Semibold", 10), padding=(10, 4))
+        st.configure("HeadPill.TLabel", background="#1d3566", foreground="#ffcb05", font=("Segoe UI Semibold", 10), padding=(10, 4))
 
     def _card(self, parent, title):
         f = ttk.Frame(parent, style="Card.TFrame", padding=14)
@@ -169,8 +169,9 @@ class App(tk.Tk if tk else object):
         canvas = tk.Canvas(outer, bg=self.pal["BG"], highlightthickness=0)
         sb = ttk.Scrollbar(outer, orient="vertical", command=canvas.yview)
         inner = ttk.Frame(canvas, style="TFrame")
+        win_id = canvas.create_window((0, 0), window=inner, anchor="nw")
         inner.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
-        canvas.create_window((0, 0), window=inner, anchor="nw")
+        canvas.bind("<Configure>", lambda e: canvas.itemconfigure(win_id, width=e.width))
         canvas.configure(yscrollcommand=sb.set)
         sb.pack(side="right", fill="y")
         canvas.pack(side="left", fill="both", expand=True)
@@ -248,7 +249,7 @@ class App(tk.Tk if tk else object):
         self.btn_cancel.pack(side="left", padx=8)
         self.btn_cancel.state(["disabled"])
         ttk.Button(bar, text="Vérifier le disque", command=self._check_disc).pack(side="left", padx=8)
-        ttk.Button(bar, text="Ouvrir le dossier extrait", command=lambda: os.startfile(core.game_dir(self.cfg))).pack(side="left", padx=8)
+        ttk.Button(bar, text="Ouvrir le dossier extrait", command=self._open_game_dir).pack(side="left", padx=8)
         self.var_pgo = self._check(g, 9, "Optimisation guidée par profil (facultative : ~35 min de préparation en plus, ~6 % de calcul en moins)", self.cfg.get("pgo", False))
         self.txt = tk.Text(t, height=9, bg=self.pal["PANEL"], fg=self.pal["FG"], insertbackground=self.pal["FG"], relief="flat", font=("Consolas", 9), wrap="word", bd=0, padx=10, pady=8)
         self.txt.pack(fill="both", expand=True)
@@ -302,7 +303,7 @@ class App(tk.Tk if tk else object):
             self.img_vars[key] = var
             self.img_lbls[key] = lbl
         self.var_pixf = self._check(c, 5, "Mise à l'échelle nette (pixels du rendu visibles, sans lissage ; idéal avec « pixels entiers »)", self.st.get("pixfilter", 0))
-        ttk.Button(c, text="Image d'origine", command=lambda: [(v.set(100), self.img_lbls[k].configure(text="100 %")) for k, v in self.img_vars.items()]).grid(row=6, column=0, sticky="w", pady=(8, 0))
+        ttk.Button(c, text="Image d'origine", command=lambda: ([(v.set(100), self.img_lbls[k].configure(text="100 %")) for k, v in self.img_vars.items()], self.var_pixf.set(False))).grid(row=6, column=0, sticky="w", pady=(8, 0))
 
         # --- Son
         t = self._tab(nb, "Son", scroll=True)
@@ -356,7 +357,7 @@ class App(tk.Tk if tk else object):
             cb.grid(row=row, column=1, columnspan=2, sticky="w", padx=8, pady=1)
             self.pad_vars[act] = (var, cb)
         ttk.Label(m, text="Chaque action de la manette (A, B, 1, 2, +, -, HOME, croix) peut venir d'un bouton, d'une direction de croix (POV),\n"
-                          "d'un axe de stick (ex. croix haut = Axe Y -) ou d'une gâchette. Plusieurs sources possibles dans le fichier (« + »).\n"
+                          "d'un axe de stick (ex. croix haut = Axe Y -) ou d'une gâchette. Plusieurs sources possibles dans le fichier (« , »).\n"
                           "Le stick droit reste le pointeur de la Wiimote. Le mapping est rechargé par le jeu si le fichier change.",
                   style="Muted.TLabel", wraplength=780, justify="left").grid(row=14, column=0, columnspan=4, sticky="w", pady=(8, 0))
         self._pad_show()
@@ -375,6 +376,15 @@ class App(tk.Tk if tk else object):
         ttk.Label(v, text="Une copie datée est faite automatiquement avant toute restauration ou importation (build/recomp/save-backups). "
                   "Une sauvegarde n'est acceptée par le jeu que si la langue de la console est celle où elle a été créée.",
                   style="Muted.TLabel", wraplength=780, justify="left").grid(row=3, column=0, columnspan=4, sticky="w", pady=(8, 0))
+        ds = self._card(t, "Importation Nintendo DS (Diamant / Perle / Platine / HeartGold / SoulSilver)")
+        ttk.Label(ds, text="Sauvegarde DS (.sav / .dsv)", style="Card.TLabel").grid(row=1, column=0, sticky="w")
+        self.var_dssave = tk.StringVar(value=self.cfg.get("ds_save", ""))
+        ttk.Entry(ds, textvariable=self.var_dssave).grid(row=1, column=1, columnspan=1, sticky="ew", padx=8)
+        ttk.Button(ds, text="Parcourir…", command=lambda: self._pick_file(self.var_dssave, "Sauvegarde Nintendo DS (512 Ko)", [("Sauvegarde DS", "*.sav *.dsv"), ("Tous les fichiers", "*.*")])).grid(row=1, column=2)
+        ttk.Button(ds, text="Retirer", command=lambda: (self.var_dssave.set(""), self._collect(), core.save_config(self.cfg))).grid(row=1, column=3, padx=(4, 0), sticky="w")
+        ttk.Label(ds, text="Choisissez votre sauvegarde DS Génération 4 (512 Ko), lancez le jeu puis ouvrez Stockage → Copier les Pokémon : "
+                  "le jeu importe directement votre dresseur, votre équipe et vos 18 boîtes avec ses propres convertisseurs.",
+                  style="Muted.TLabel", wraplength=780, justify="left").grid(row=2, column=0, columnspan=4, sticky="w", pady=(6, 0))
 
         # --- Avancé
         t = self._tab(nb, "Avancé", scroll=True)
@@ -382,17 +392,20 @@ class App(tk.Tk if tk else object):
         self.var_thr = self._check(p, 1, "Fil de rendu dédié (recommandé sur processeur multicœur)", self.cfg.get("gx_thread", True))
         self.var_prio = self._check(p, 2, "Priorité haute pour le jeu (moins de saccades quand d'autres programmes tournent)", self.st.get("priority", 0))
         self.var_bgp = self._check(p, 3, "Mettre en pause quand la fenêtre du jeu n'est pas active", self.st.get("bgpause", 0))
-        self.var_min = self._check(p, 5, "Réduire le lanceur pendant la partie", self.cfg.get("minimize", True))
+        self.var_min = self._check(p, 4, "Réduire le lanceur pendant la partie", self.cfg.get("minimize", True))
         bar = ttk.Frame(p, style="Card.TFrame")
-        bar.grid(row=4, column=0, columnspan=4, sticky="w", pady=(10, 0))
+        bar.grid(row=5, column=0, columnspan=4, sticky="w", pady=(10, 0))
         ttk.Button(bar, text="Dossier des sauvegardes", command=self._open_saves).pack(side="left")
         ttk.Button(bar, text="Vider le cache de shaders", command=self._clear_shaders).pack(side="left", padx=8)
         ttk.Button(bar, text="Mesurer les i/s (15 s)", command=self._benchmark).pack(side="left", padx=8)
+        ttk.Button(bar, text="Réglages par défaut", command=self._defaults).pack(side="left", padx=8)
+        tbar = ttk.Frame(p, style="Card.TFrame")
+        tbar.grid(row=6, column=0, columnspan=4, sticky="w", pady=(8, 0))
+        ttk.Label(tbar, text="Thème du lanceur", style="Card.TLabel").pack(side="left", padx=(0, 8))
         self.var_theme = tk.StringVar(value="Clair (menus du jeu)" if self.cfg.get("theme") == "clair" else "Sombre")
-        ttk.Combobox(bar, textvariable=self.var_theme, state="readonly", width=24,
-                     values=["Sombre", "Clair (menus du jeu)"]).pack(side="left", padx=8)
-        ttk.Button(bar, text="Appliquer le thème", command=self._apply_theme).pack(side="left", padx=4)
-        ttk.Button(bar, text="Réglages par défaut", command=self._defaults).pack(side="left")
+        ttk.Combobox(tbar, textvariable=self.var_theme, state="readonly", width=24,
+                     values=["Sombre", "Clair (menus du jeu)"]).pack(side="left")
+        ttk.Button(tbar, text="Appliquer le thème", command=self._apply_theme).pack(side="left", padx=8)
         m = self._card(t, "Mods (textures de remplacement, format des packs Dolphin)")
         self.var_mods = self._check(m, 1, "Activer les mods (images tex1_*.png, sous-dossiers compris)", self.cfg.get("mods", True))
         self.var_dump = self._check(m, 2, "Extraire les textures du jeu pendant la partie (mods/dump, pour créer un pack)", self.cfg.get("texdump", False))
@@ -403,6 +416,17 @@ class App(tk.Tk if tk else object):
         mb = ttk.Frame(m, style="Card.TFrame")
         mb.grid(row=4, column=0, columnspan=4, sticky="w", pady=(10, 0))
         ttk.Button(mb, text="Dossier des mods", command=self._open_mods).pack(side="left")
+        nw = self._card(t, "Réseau PC-à-PC (Wi-Fi LAN / UDP)")
+        self.var_net = self._check(nw, 1, "Activer le Wi-Fi PC-à-PC en UDP (remplace les serveurs Nintendo WFC fermés)", self.cfg.get("net_enable", False))
+        ttk.Label(nw, text="Port UDP local", style="Card.TLabel").grid(row=2, column=0, sticky="w", pady=(6, 0))
+        self.var_netport = tk.StringVar(value=str(self.cfg.get("net_port", 27900)))
+        ttk.Entry(nw, textvariable=self.var_netport, width=10).grid(row=2, column=1, sticky="w", padx=8, pady=(6, 0))
+        ttk.Label(nw, text="Pair distant IP[:PORT] (facultatif)", style="Card.TLabel").grid(row=3, column=0, sticky="w", pady=(4, 0))
+        self.var_netpeer = tk.StringVar(value=self.cfg.get("net_peer", ""))
+        ttk.Entry(nw, textvariable=self.var_netpeer).grid(row=3, column=1, columnspan=2, sticky="ew", padx=8, pady=(4, 0))
+        ttk.Label(nw, text="Vide = découverte automatique sur le réseau local (LAN) et entre deux fenêtres sur le même PC. "
+                  "Indiquez IP:PORT pour jouer par Internet ou VPN (Tailscale, ZeroTier, Hamachi).",
+                  style="Muted.TLabel", wraplength=780, justify="left").grid(row=4, column=0, columnspan=4, sticky="w", pady=(6, 0))
         o = self._card(t, "Outils (seulement si besoin)")
         ttk.Label(o, text="DolphinTool.exe", style="Card.TLabel").grid(row=1, column=0, sticky="w")
         self.var_dol = tk.StringVar(value=self.cfg.get("dolphin_tool", ""))
@@ -522,6 +546,13 @@ class App(tk.Tk if tk else object):
             core.save_config(self.cfg)
             self._refresh()
 
+    def _open_game_dir(self):
+        d = core.game_dir(self.cfg)
+        if os.path.isdir(d):
+            os.startfile(d)
+        else:
+            messagebox.showinfo("Disque", "Le dossier extrait n'existe pas encore : lancez d'abord « Préparer le jeu ».")
+
     def _check_disc(self):
         self._collect()
         core.save_config(self.cfg)
@@ -577,6 +608,14 @@ class App(tk.Tk if tk else object):
         self.cfg["minimize"] = bool(self.var_min.get())
         self.cfg["mods"] = bool(self.var_mods.get())
         self.cfg["texdump"] = bool(self.var_dump.get())
+        self.cfg["ds_save"] = self.var_dssave.get().strip()
+        self.cfg["net_enable"] = bool(self.var_net.get())
+        try:
+            np = int(self.var_netport.get().strip())
+            self.cfg["net_port"] = np if 1024 <= np <= 65000 else 27900
+        except ValueError:
+            self.cfg["net_port"] = 27900
+        self.cfg["net_peer"] = self.var_netpeer.get().strip()
         self.st.update(scale=dict(SCALES)[self.var_scale.get()], aniso=dict(ANISO)[self.var_aniso.get()], fullscreen=int(self.var_full.get()),
                        upscale=dict(UPSCALE)[self.var_up.get()], sharp=dict(SHARP)[self.var_sharp.get()],
                        limit60=int(self.var_lim.get()), volume=int(self.var_vol.get()), mute=int(self.var_mute.get()), fps=int(self.var_fps.get()),
@@ -593,9 +632,11 @@ class App(tk.Tk if tk else object):
 
     def _refresh(self):
         st = {n: (ok, d) for n, ok, d in core.status(self.cfg)}
+        ok_col = "#1f7a38" if self.cfg.get("theme") == "clair" else "#7bd88f"
+        ko_col = "#c62828" if self.cfg.get("theme") == "clair" else "#ff7b72"
         for n, lbl in self.lbl_status.items():
             ok, d = st[n]
-            lbl.configure(text=("✔ " if ok else "✖ ") + n + (" — " + d if d else ""), foreground=("#7bd88f" if ok else "#ff7b72"))
+            lbl.configure(text=("✔ " if ok else "✖ ") + n + (" — " + d if d else ""), foreground=(ok_col if ok else ko_col))
         tools = []
         tools.append(("DolphinTool détecté : " + st["DolphinTool"][1]) if st["DolphinTool"][0] else "DolphinTool : non détecté (inutile si vous choisissez un dossier déjà extrait).")
         tools.append(("Compilateur détecté : " + st["Compilateur gcc"][1]) if st["Compilateur gcc"][0] else "Compilateur gcc : non détecté (requis pour compiler le jeu une fois).")
@@ -608,11 +649,11 @@ class App(tk.Tk if tk else object):
         if self.busy:
             pill, color = "Préparation en cours…", "#ffcb05"
         elif self.proc:
-            pill, color = "Jeu en cours", "#7bd88f"
+            pill, color = "Jeu en cours", "#86efac"
         elif ready:
-            pill, color = "Prêt à jouer", "#7bd88f"
+            pill, color = "Prêt à jouer", "#86efac"
         else:
-            pill, color = "À préparer", "#ff7b72"
+            pill, color = "À préparer", "#fca5a5"
         self.lbl_pill.configure(text=pill, foreground=color)
         if not self.proc and not self.lbl_run.cget("text"):
             self.lbl_run.configure(text="Prêt à jouer." if ready else "Préparez le jeu (onglet Jeu).")
@@ -667,7 +708,9 @@ class App(tk.Tk if tk else object):
         if self.proc:
             messagebox.showwarning("Mesure", "Le jeu tourne déjà.")
             return
-        self._collect(); core.save_config(self.cfg)
+        self._collect()
+        core.save_config(self.cfg)
+        core.save_settings(self.st)
         self._logline("Mesure des performances ...")
         def work():
             core.benchmark(self.cfg, self._logline, seconds=15)

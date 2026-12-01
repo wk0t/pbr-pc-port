@@ -37,7 +37,7 @@
         "scale": "1", "aniso": "0", "upscale": "0", "sharp": "2", "widescreen": "0", "aspect": "0", "fullscreen": "0",
         "vsync": "0", "limit60": "1", "fps": "0", "volume": "100", "mute": "0", "reverb": "1", "language": "1", "soundmode": "1",
         "clock": "0", "oscursor": "0", "priority": "0", "bgpause": "0",
-        "bright": "100", "contrast": "100", "satur": "100", "gamma": "100", "pixfilter": "0"
+        "bright": "100", "contrast": "100", "satur": "100", "gamma": "100", "pixfilter": "0", "aa": "0"
       }
     }
   ],
@@ -90,6 +90,16 @@
         { "label": "16x", "set": { "aniso": "16" } }
       ],
       "defaults": { "aniso": "0" }
+    },
+    {
+      "id": "aa", "label": "Antialiasing (FXAA)", "group": "Graphics",
+      "help": "Post-process edge smoothing.",
+      "choices": [
+        { "label": "Off", "set": { "aa": "0" } },
+        { "label": "On", "set": { "aa": "1" } },
+        { "label": "Strong", "set": { "aa": "2" } }
+      ],
+      "defaults": { "aa": "0" }
     },
     {
       "id": "widescreen", "label": "Widescreen", "group": "Display",

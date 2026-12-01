@@ -71,10 +71,39 @@ static int nand_create(const char* path, int dir) {
     fclose(f); return NAND_OK;
 }
 
+static void ensure_nwc24_cfg(const char* hp) {
+    extern int g_net_port;
+    char parent[512]; snprintf(parent, sizeof parent, "%s", hp);
+    char* s = strrchr(parent, '\\'); if (s) *s = 0;
+    mkdirs(parent);
+    uint8_t buf[0x400]; memset(buf, 0, sizeof buf);
+    uint32_t w0 = 0x57634366u, w1 = 8u;   /* "WcCf", version 8 */
+    uint64_t uid = 0x0000112233445500ULL + (uint64_t)(g_net_port & 0xFFFF);
+    uint32_t w2 = (uint32_t)(uid >> 32), w3 = (uint32_t)(uid & 0xFFFFFFFFu), w4 = 1u, w5 = 1u;
+    uint32_t words[256]; memset(words, 0, sizeof words);
+    words[0] = w0; words[1] = w1; words[2] = w2; words[3] = w3; words[4] = w4; words[5] = w5;
+    uint32_t sum = 0;
+    for (int i = 0; i < 255; i++) sum += words[i];
+    words[255] = sum;
+    for (int i = 0; i < 256; i++) {
+        buf[i * 4 + 0] = (uint8_t)(words[i] >> 24);
+        buf[i * 4 + 1] = (uint8_t)(words[i] >> 16);
+        buf[i * 4 + 2] = (uint8_t)(words[i] >> 8);
+        buf[i * 4 + 3] = (uint8_t)(words[i]);
+    }
+    FILE* f = fopen(hp, "wb");
+    if (f) { fwrite(buf, 1, sizeof buf, f); fclose(f); hle_log("[nand] nwc24msg.cfg local genere (%s)\n", hp); }
+}
+
 static int nand_open(const char* path, uint32_t info, uint32_t mode) {
+    extern int netemu_on(void);
     hle_log("[nand] open %s mode=%u\n", path, mode);
     char hp[512]; host_path(path, hp, sizeof hp);
-    int d = 0; if (!exists(hp, &d) || d) return NAND_NOEXISTS;
+    int d = 0;
+    if ((!exists(hp, &d) || d) && netemu_on() && (!strcmp(path, "/shared2/wc24/nwc24msg.cfg") || !strcmp(path, "/shared2/wc24/nwc24msg.cbk"))) {
+        ensure_nwc24_cfg(hp);
+    }
+    if (!exists(hp, &d) || d) return NAND_NOEXISTS;
     FILE* f = fopen(hp, (mode & 2) ? "r+b" : "rb");
     if (!f) return NAND_ACCESS;
     for (int i = 1; i < MAXF; i++) if (!files[i]) {

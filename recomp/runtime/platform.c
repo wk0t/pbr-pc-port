@@ -35,10 +35,27 @@ int platform_wheel_take(void) { int t = wheel_ticks; wheel_ticks = 0; return t; 
 
 /* Plein écran sans bordure (F11 ou Alt+Entrée). */
 static int fullscreen; static WINDOWPLACEMENT saved_place;
+static volatile int g_monitor_hz = 60, g_swap_interval_ok, g_vsync_locked;
+static void update_monitor_hz(void) {
+    if (!hwnd) return;
+    MONITORINFOEXA mi; memset(&mi, 0, sizeof mi); mi.cbSize = sizeof mi;
+    if (GetMonitorInfoA(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), (MONITORINFO*)&mi)) {
+        DEVMODEA dm; memset(&dm, 0, sizeof dm); dm.dmSize = sizeof dm;
+        if (EnumDisplaySettingsA(mi.szDevice, ENUM_CURRENT_SETTINGS, &dm) && dm.dmDisplayFrequency >= 24 && dm.dmDisplayFrequency <= 500)
+            g_monitor_hz = (int)dm.dmDisplayFrequency;
+    }
+}
+int platform_refresh_hz(void) { return g_monitor_hz; }
+int platform_vsync_60hz(void) {
+    extern int g_det;
+    return !g_det && g_set.vsync && g_swap_interval_ok && g_show_window && hwnd && !IsIconic(hwnd) && g_monitor_hz >= 58 && g_monitor_hz <= 62;
+}
+int platform_vsync_locked(void) { return g_vsync_locked && platform_vsync_60hz(); }
+void platform_vsync_unlock(void) { g_vsync_locked = 0; }
 static void toggle_fullscreen(void) {
     if (!hwnd) return;
     if (!fullscreen) {
-        MONITORINFO mi = { sizeof mi };
+        MONITORINFO mi; memset(&mi, 0, sizeof mi); mi.cbSize = sizeof mi;
         GetWindowPlacement(hwnd, &saved_place);
         if (GetMonitorInfoA(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mi)) {
             SetWindowLongA(hwnd, GWL_STYLE, WS_POPUP | WS_VISIBLE);
@@ -51,6 +68,8 @@ static void toggle_fullscreen(void) {
         SetWindowPos(hwnd, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
         fullscreen = 0;
     }
+    update_monitor_hz();
+    g_vsync_locked = 0;
     g_set.fullscreen = fullscreen;   /* enregistré à la fermeture du menu ou au prochain changement de réglage */
 }
 
@@ -94,7 +113,7 @@ int g_show_window = 1;
 
 int glf_load(void) {
 #define X(ret, name, args) \
-    gl##name = (PFN_gl##name)wglGetProcAddress("gl" #name); \
+    gl##name = (PFN_gl##name)(void*)wglGetProcAddress("gl" #name); \
     if (!gl##name) { hle_log("[gl] fonction manquante : gl%s\n", #name); return -1; }
     GLF_LIST(X)
 #undef X
@@ -109,6 +128,7 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
     switch (m) {
     case WM_CLOSE: sched_quit(); return 0;
     case WM_SIZE: if (LOWORD(l) > 0 && HIWORD(l) > 0) { win_w = LOWORD(l); win_h = HIWORD(l); } return 0;
+    case WM_DISPLAYCHANGE: case WM_MOVE: update_monitor_hz(); return 0;
     case WM_KEYDOWN: case WM_SYSKEYDOWN:
         if (w == VK_F11 || (w == VK_RETURN && (GetKeyState(VK_MENU) & 0x8000))) { if (!(l & 0x40000000)) { toggle_fullscreen(); settings_save(); } return 0; }   /* pas de répétition automatique */
         if (w < 256) platform_keys[w] = 1;
@@ -173,7 +193,7 @@ int platform_init(void) {
     HGLRC tmp = wglCreateContext(hdc);
     if (!tmp || !wglMakeCurrent(hdc, tmp)) { hle_log("[gl] contexte OpenGL de base impossible\n"); DestroyWindow(hwnd); hwnd = NULL; return -3; }
     hle_log("[gl] pilote : %s | %s\n", (const char*)glGetString(0x1F01 /* GL_RENDERER */), (const char*)glGetString(0x1F02 /* GL_VERSION */));
-    PFN_wglCreateContextAttribsARB create = (PFN_wglCreateContextAttribsARB)wglGetProcAddress("wglCreateContextAttribsARB");
+    PFN_wglCreateContextAttribsARB create = (PFN_wglCreateContextAttribsARB)(void*)wglGetProcAddress("wglCreateContextAttribsARB");
     if (create) {
         int attrs[] = { 0x2091, 3, 0x2092, 3, 0x9126, 0x1 /* core */, 0 };
         hglrc = create(hdc, NULL, attrs);
@@ -182,9 +202,10 @@ int platform_init(void) {
     wglMakeCurrent(NULL, NULL); wglDeleteContext(tmp);
     wglMakeCurrent(hdc, hglrc);
     if (glf_load()) return -5;
-    PFN_wglSwapIntervalEXT swap = (PFN_wglSwapIntervalEXT)wglGetProcAddress("wglSwapIntervalEXT");
-    if (swap) swap(g_set.vsync ? 1 : 0);
-    hle_log("[gl] %s | %s\n", (const char*)glGetString(GL_RENDERER), (const char*)glGetString(GL_VERSION));
+    PFN_wglSwapIntervalEXT swap = (PFN_wglSwapIntervalEXT)(void*)wglGetProcAddress("wglSwapIntervalEXT");
+    if (swap) { g_swap_interval_ok = swap(g_set.vsync ? 1 : 0) ? 1 : 0; }
+    update_monitor_hz();
+    hle_log("[gl] %s | %s (ecran %d Hz)\n", (const char*)glGetString(GL_RENDERER), (const char*)glGetString(GL_VERSION), g_monitor_hz);
     if (g_start_fullscreen && g_show_window) toggle_fullscreen();
     return 0;
 }
@@ -228,11 +249,11 @@ void platform_present(void) {
     { extern void gxr_sync(void); gxr_sync(); }
     {   /* synchronisation verticale modifiée par le menu (le contexte GL est courant sur ce fil) */
         static int cur_vs = -1;
-        if (cur_vs != g_set.vsync) { PFN_wglSwapIntervalEXT sw = (PFN_wglSwapIntervalEXT)wglGetProcAddress("wglSwapIntervalEXT"); if (sw) sw(g_set.vsync ? 1 : 0); cur_vs = g_set.vsync; }
+        if (cur_vs != g_set.vsync) { PFN_wglSwapIntervalEXT sw = (PFN_wglSwapIntervalEXT)(void*)wglGetProcAddress("wglSwapIntervalEXT"); if (sw) g_swap_interval_ok = sw(g_set.vsync ? 1 : 0) ? 1 : 0; cur_vs = g_set.vsync; g_vsync_locked = 0; }
     }   /* dessins en attente vers l'EFB avant de quitter son framebuffer (curseur perdu sinon) */
     if (menu_wants_redraw()) gxr_force_redraw();   /* menu ouvert : le jeu est en pause, l'image figée est redessinée sous le menu */
     gxr_apply_pending();                           /* résolution interne / anisotropie modifiées par le menu */
-    if (!gxr_frame_ready()) return;
+    if (!gxr_frame_ready()) { g_vsync_locked = 0; return; }
     RECT cr;
     if (GetClientRect(hwnd, &cr) && cr.right > 0 && cr.bottom > 0) { win_w = cr.right; win_h = cr.bottom; }
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -273,5 +294,32 @@ void platform_present(void) {
         char p[600]; snprintf(p, sizeof p, "%s\\s%05u.bmp", g_shot_dir, presented);
         save_bmp(p, win_w, win_h);
     }
-    { extern unsigned long long g_swap_tsc; unsigned long long t0 = __builtin_ia32_rdtsc(); SwapBuffers(hdc); g_swap_tsc += __builtin_ia32_rdtsc() - t0; }   /* temps bloqué dans SwapBuffers (GPU en retard) : journal [perf] */
+    {
+        extern unsigned long long g_swap_tsc;
+        unsigned long long t0 = __builtin_ia32_rdtsc();
+        SwapBuffers(hdc);
+        g_swap_tsc += __builtin_ia32_rdtsc() - t0;
+        /* Mesure réelle de la cadence de SwapBuffers pour la synchronisation verticale 60 Hz :
+         * verrouille la cadence VI sur VSync uniquement quand l'écran est ~60 Hz et que SwapBuffers bloque bien ~16,7 ms. */
+        static uint64_t prev_swap;
+        static int vs_good, vs_logged;
+        uint64_t t_after = host_now_us();
+        if (platform_vsync_60hz() && prev_swap) {
+            uint64_t dt = t_after - prev_swap;
+            if (dt >= 14500 && dt <= 19000) {
+                if (++vs_good >= 4 && !g_vsync_locked) {
+                    g_vsync_locked = 1;
+                    if (!vs_logged) { vs_logged = 1; hle_log("[vi] cadence verrouillee sur VSync (%d Hz)\n", g_monitor_hz); }
+                }
+            } else if (dt < 12000) {
+                vs_good = 0;
+                if (g_vsync_locked) { g_vsync_locked = 0; hle_log("[vi] VSync non bloquante (dt=%llu us) : retour a l'horloge 60 Hz\n", (unsigned long long)dt); }
+            } else {
+                vs_good = 0;
+            }
+        } else {
+            vs_good = 0; g_vsync_locked = 0;
+        }
+        prev_swap = t_after;
+    }
 }

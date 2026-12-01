@@ -34,6 +34,7 @@ void gp_start(void);
 void gp_push(uint64_t value, int size);
 void gp_flush(void);                                         /* publie les octets regroupés côté fil CPU */
 int gp_behind(void);                                         /* le fil GP a plus de 2 images de retard */
+int gp_in_flight(void);                                      /* nombre d'images soumises au fil GP non encore présentées */
 void gp_present(void);                                       /* présentation de l'image (à l'ordre du flux) */
 void gp_call_sync(void (*fn)(void*), void* arg);             /* exécute fn sur le fil GP après les octets déjà écrits, et attend */
 void gp_request_flush(uintptr_t host_addr);                  /* depuis le fil CPU : relecture d'une copie EFB gardée */

@@ -41,7 +41,7 @@ PAD_SOURCES = ([("Aucun", "none")]
                   for d in ("+", "-")]
                + [("Gâchette gauche (LT)", "lt"), ("Gâchette droite (RT)", "rt")])
 
-VERSION = "1.2.0"   # version du portage (lanceur + paquet) ; package.py la lit pour les informations de version de l'exe
+VERSION = "1.3.0"   # version du portage (lanceur + paquet) ; package.py la lit pour les informations de version de l'exe
 
 GAME_ID = "RPBP01"
 DOL_SHA1 = "ffcd539d239722b8bb27e45c9ad4aacc818c8933"                   # main.dol de RPBP01 (recomp/dol.py)
@@ -50,7 +50,7 @@ SYMBOLS_SHA256 = "6103c6c326572b5163d422d931f994ce1e936b79e7fbad7e75e873f7cae184
 SYMBOLS_PATHS = [os.path.join(ROOT, "build", "symbols.txt"), os.path.join(ROOT, "research", "pbr-decomp", "config", "RPBP01", "symbols.txt")]
 
 DEFAULT_CONFIG = {"image": "", "dolphin_tool": "", "gcc": "", "window": [1024, 768], "gx_thread": True, "pgo": False, "minimize": True, "mods": True, "texdump": False,
-                  "mods_dir": "", "extra_args": ""}   # mods_dir : dossier de packs personnalisé (PBR_MODS) ; extra_args : arguments ajoutés au lancement du jeu
+                  "mods_dir": "", "extra_args": "", "net_enable": False, "net_port": 27900, "net_peer": "", "ds_save": ""}   # mods_dir : dossier de packs (PBR_MODS) ; net_* : Wi-Fi UDP PC-à-PC ; ds_save : sauvegarde DS Gen 4 (.sav/.dsv)
 BUILD_STAMP = os.path.join(BUILD_DIR, "build-stamp.txt")   # empreintes des sources ayant produit le code C et les exécutables en place
 PGO_MARK = os.path.join(BUILD_DIR, "pgo-ok.txt")   # présent : l'exécutable en place a été optimisé par profil
 DEFAULT_SETTINGS = {"scale": 1, "aniso": 0, "fullscreen": 0, "limit60": 1, "volume": 100, "mute": 0, "fps": 0, "reverb": 1, "widescreen": 0, "upscale": 0, "sharp": 2,
@@ -153,6 +153,23 @@ def benchmark(cfg, log, seconds=15):
 
 # ------------------------------------------------------------------------------------------------ manettes
 
+_PAD_SRC_RE = re.compile(r"axis[0-5][+-]|btn\d+|pov[0-7]|lt|rt|none")
+
+
+def parse_pad_sources(val):
+    """Analyse une liste de sources (séparateur « , », ou ancien « + » sans casser axis0+..axis5+)."""
+    val = val.strip()
+    if not val:
+        return ["none"]
+    if "," in val:
+        srcs = [x.strip() for x in val.split(",") if x.strip()]
+    else:
+        srcs = _PAD_SRC_RE.findall(val)
+        if not srcs:
+            srcs = [val]
+    return srcs if srcs else ["none"]
+
+
 def load_padmap():
     """{pad 0..3: {action: [sources]}} depuis pbr-padmap.cfg ; actions absentes = défaut XInput (runtime)."""
     out = {}
@@ -173,8 +190,12 @@ def load_padmap():
                     continue
                 if pad < 0 or pad > 3 or act not in PAD_ACTIONS:
                     continue
-                srcs = [x.strip() for x in v.split("+") if x.strip()]
-                out.setdefault(pad, {})[act] = srcs if srcs else ["none"]
+                srcs = parse_pad_sources(v)
+                prev = out.setdefault(pad, {})
+                if act in prev and prev[act] != ["none"] and srcs != ["none"]:
+                    prev[act] = prev[act] + [s for s in srcs if s not in prev[act]]
+                else:
+                    prev[act] = srcs
     except OSError:
         pass
     return out
@@ -185,12 +206,12 @@ def save_padmap(pm):
     with open(PADMAP, "w", encoding="utf8") as f:
         f.write("# Mapping des manettes lu par le jeu (PBR-Launcher, onglet Manettes)." + chr(10))
         f.write("# pad<N>.<ACTION> = source   (actions : %s)" % " ".join(PAD_ACTIONS) + chr(10))
-        f.write("# sources : btn0..btn127, pov0..pov7, axis0+ axis0- .. axis5+ axis5-, lt, rt, none" + chr(10))
-        f.write("# plusieurs sources possibles en les séparant par « + » (ex. pad0.A = btn12+rt)" + chr(10))
+        f.write("# sources : btn0..btn31, pov0..pov7, axis0+ axis0- .. axis5+ axis5-, lt, rt, none" + chr(10))
+        f.write("# plusieurs sources possibles en les séparant par « , » (ex. pad0.A = btn12, rt)" + chr(10))
         for pad in sorted(pm):
             for act in PAD_ACTIONS:
                 if act in pm[pad]:
-                    f.write("pad%d.%s = %s" % (pad, act, "+".join(pm[pad][act])) + chr(10))
+                    f.write("pad%d.%s = %s" % (pad, act, ", ".join(pm[pad][act])) + chr(10))
 
 
 def padmap_effective(pm):
@@ -505,7 +526,8 @@ def optimize_pgo(cfg, log):
            "--shot", "31000", os.path.join(work, "fin.bmp"), "--exit-after-shot"]
     with open(trace, "w", encoding="utf8", errors="replace") as lf:
         rc = subprocess.run(cmd, cwd=ROOT, stdout=lf, stderr=subprocess.STDOUT, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).returncode
-    txt = open(trace, encoding="utf8", errors="replace").read()
+    with open(trace, encoding="utf8", errors="replace") as tf:
+        txt = tf.read()
     if not pgo_training_ok(rc, txt):
         log("Entraînement incomplet (combat non atteint) : optimisation abandonnée, l'exécutable normal est conservé.")
         return False
@@ -527,7 +549,7 @@ def source_stamps():
     """(générateur, moteur) : empreintes du recompilateur (recomp/*.py) et du moteur (recomp/runtime/*.c, *.h). Une nouvelle version du
     portage (mise à jour par RecompLauncher ou à la main) change ces fichiers : le code C est alors régénéré et/ou recompilé."""
     out = []
-    for sub, pats in (("recomp", ("*.py",)), (os.path.join("recomp", "runtime"), ("*.c", "*.h"))):
+    for sub, pats in (("recomp", ("*.py", "hle.txt")), (os.path.join("recomp", "runtime"), ("*.c", "*.h"))):
         h = hashlib.sha256()
         for pat in pats:
             for p in sorted(glob.glob(os.path.join(ROOT, sub, pat))):
@@ -610,8 +632,28 @@ def build_command(cfg, st=None):
         env["PBR_MODS"] = cfg["mods_dir"]   # dossier de packs de textures personnalisé
     if cfg.get("texdump", False):
         env["PBR_TEXDUMP_PNG"] = os.path.join(ROOT, "mods", "dump")   # textures du jeu en PNG, nommées comme les packs Dolphin
+    if cfg.get("net_enable", False):
+        cmd.append("--net")
+        try:
+            port = int(cfg.get("net_port", 27900))
+        except (TypeError, ValueError):
+            port = 27900
+        if 1024 <= port <= 65000 and port != 27900:
+            cmd += ["--net-port", str(port)]
+        peer = (cfg.get("net_peer") or "").strip()
+        if peer:
+            cmd += ["--net-peer", peer]
+    ds_save = (cfg.get("ds_save") or "").strip()
+    if ds_save:
+        cmd += ["--ds-save", ds_save]
     import shlex
-    cmd += shlex.split(cfg.get("extra_args", ""))   # arguments supplémentaires passés au jeu
+    extra = cfg.get("extra_args", "").strip()
+    if extra:
+        try:
+            toks = shlex.split(extra, posix=False)
+        except ValueError:
+            toks = extra.split()
+        cmd += [t[1:-1] if len(t) >= 2 and t[0] == t[-1] and t[0] in ('"', "'") else t for t in toks]   # arguments supplémentaires (chemins Windows préservés)
     return cmd, env
 
 
@@ -724,10 +766,12 @@ def import_dolphin_save(folder, nand=None):
     for base in (folder, os.path.join(folder, "data"), os.path.dirname(folder)):
         p = os.path.join(base, "GeniusPbr", "PbrSaveData")
         if os.path.isfile(p):
-            files = {"GeniusPbr/PbrSaveData": open(p, "rb").read()}
+            with open(p, "rb") as f:
+                files = {"GeniusPbr/PbrSaveData": f.read()}
             b = os.path.join(base, "banner.bin")
             if os.path.isfile(b):
-                files["banner.bin"] = open(b, "rb").read()
+                with open(b, "rb") as f:
+                    files["banner.bin"] = f.read()
             _install_save(files, nand)
             return base
     raise PrepareError("Aucune sauvegarde trouvée : choisissez le dossier qui contient GeniusPbr (titre 00010000/52504250 de Dolphin).")

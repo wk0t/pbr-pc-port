@@ -47,14 +47,14 @@ Click **PLAY** [JOUER]. The launcher minimises itself while you play (can be dis
 | --- | --- |
 | Internal resolution | Renders the 3D scene at 1× to 8× the Wii resolution (480p to 4K and beyond). Higher = sharper, needs a stronger GPU. |
 | Anisotropic filtering | Sharper textures at grazing angles (2× to 16×). |
-| Antialiasing (FXAA) | Smooths 3D edges as a post-process, like a PC game's anti-aliasing (off / on / strong). |
+| Antialiasing (FXAA) | Smooths 3D edges using FXAA 3.11 luma-based subpixel filtering (off / on / strong). |
 | Upscaling | How the image is enlarged to the window: bilinear, AMD FSR 1 or NVIDIA Image Scaling (NIS). FSR/NIS only act when the window is larger than the internal resolution. DLSS is impossible (proprietary API, no OpenGL). |
 | Sharpness (FSR / NIS) | Strength of the sharpening pass. |
 | Window size | Size of the game window in windowed mode: presets or a custom width × height. |
 | Display format | Keep aspect (black bars), stretch, or integer pixels (640 or 854 × 480·k, crisp). |
 | Fullscreen | Borderless fullscreen; F11 or Alt+Enter in game. |
 | 16:9 widescreen | The game's native widescreen mode, as on a Wii set to 16:9 (applied at launch). |
-| Vertical sync | Removes tearing. |
+| Vertical sync | Removes tearing and locks the 60 Hz game cadence directly to VSync on 60 Hz displays (automatic fallback if disabled in driver). |
 | Limit to 60 fps | The game logic runs at 60 Hz; unchecking it makes the whole game run faster (not smoother). |
 | Show frame counter | Shows frames per second in the corner. |
 
@@ -73,6 +73,8 @@ Summary of the keyboard, mouse and gamepad controls (see section 7).
 ### Saves [Sauvegardes]
 Back up your save to a dated zip, restore a backup, or import a Dolphin save folder. A dated copy is always made before anything is replaced (`build\recomp\save-backups\`).
 
+- **Nintendo DS Import** (`--ds-save`): pick a 512 KB Gen 4 `.sav` or DeSmuME `.dsv` save file (Diamond, Pearl, Platinum, HeartGold, SoulSilver), then launch the game and open **Storage → Copy Pokémon** to import your party and all 18 PC boxes natively.
+
 ### Advanced [Avancé]
 | Option | Effect |
 | --- | --- |
@@ -81,6 +83,7 @@ Back up your save to a dated zip, restore a backup, or import a Dolphin save fol
 | Pause when the window is inactive | The game pauses (with a message) when you switch to another window. |
 | Minimise the launcher | Hides the launcher while playing. |
 | Saves folder / Clear shader cache / Default settings | Maintenance buttons. |
+| PC-to-PC Network (Wi-Fi LAN / UDP) | Enables direct PC-to-PC Nintendo WFC emulation (`--net`, `--net-port`, `--net-peer IP[:PORT]`): auto-discovers peers on LAN or local multi-instance (`27900–27907`), or connects directly to a remote IP/VPN peer. |
 | Mods | Enable texture replacement and texture extraction (section 9); a custom pack folder can be set (empty = `mods\textures`). |
 | Tools | Paths to DolphinTool (only to extract RVZ/WIA/GCZ images) and gcc, plus a gcc installer. |
 | Launch | Extra command-line arguments for the game (e.g. `--uncapped`); **See the command line** shows the exact command. |

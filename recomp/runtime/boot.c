@@ -59,6 +59,8 @@ static void lowmem_init(void) {
     wr32(0x80003124u, 0x90002000u); wr32(0x80003128u, 0x933E0000u);
     wr32(0x80003130u, 0x933E0000u); wr32(0x80003134u, 0x93400000u);
     wr32(0x80003138u, 0x00000011u);   /* Hollywood */
+    wr32(0x80003140u, 0x00150204u);   /* IOS21 v2.4 (attendu par NWC24Config) */
+    wr32(0x80003144u, 0x00070309u);   /* date de build IOS (09/03/2007 BCD) */
 }
 
 int g_cfg_scale = 1, g_cfg_aniso = 0;
@@ -322,43 +324,44 @@ int main(int argc, char** argv) {
     }
     const char* dol = "research\\extracted\\RPBP01\\sys\\main.dol";
     g_files_root = "research\\extracted\\RPBP01\\files";
-    for (int i = 1; i + 1 < argc; i += 2) {
-        if (!strcmp(argv[i], "--dol")) dol = argv[i + 1];
-        else if (!strcmp(argv[i], "--files")) g_files_root = argv[i + 1];
-        else if (!strcmp(argv[i], "--shot") && i + 2 < argc) { g_shot_frame = atoi(argv[i + 1]); g_shot_path = argv[i + 2]; i++; }
-        else if (!strcmp(argv[i], "--shot-every") && i + 2 < argc) { g_shot_every = atoi(argv[i + 1]); g_shot_dir = argv[i + 2]; i++; }
-        else if (!strcmp(argv[i], "--exit-after-shot")) { g_exit_after_shot = 1; i--; }
-        else if (!strcmp(argv[i], "--hidden")) { g_show_window = 0; i--; }
-        else if (!strcmp(argv[i], "--press")) input_set_script(argv[i + 1]);
-        else if (!strcmp(argv[i], "--pointer") && i + 2 < argc) { extern float fixed_px, fixed_py; fixed_px = (float)atof(argv[i + 1]); fixed_py = (float)atof(argv[i + 2]); i++; }
-        else if (!strcmp(argv[i], "--path")) { extern void input_set_path(const char*); input_set_path(argv[i + 1]); }
-        else if (!strcmp(argv[i], "--diff")) { extern int diff_at; diff_at = atoi(argv[i + 1]); }
-        else if (!strcmp(argv[i], "--nand")) g_nand_root = argv[i + 1];
-        else if (!strcmp(argv[i], "--mute")) { extern int g_audio_mute; g_audio_mute = 1; i--; }
-        else if (!strcmp(argv[i], "--hostprof")) { }
-        else if (!strcmp(argv[i], "--auto")) { extern void input_set_auto(const char*); input_set_auto(argv[i + 1]); }
-        else if (!strcmp(argv[i], "--det")) { extern int g_det; g_det = 1; i--; }
-        else if (!strcmp(argv[i], "--upscale")) { extern void gxr_set_upscale(int, int); { int u = atoi(argv[i + 1]); g_set.upscale = u < 0 ? 0 : u > 2 ? 2 : u; } gxr_set_upscale(g_set.upscale, g_set.sharp); }   /* 1 = AMD FSR 1, 2 = NVIDIA NIS */
-        else if (!strcmp(argv[i], "--sharp")) { extern void gxr_set_upscale(int, int); g_set.sharp = atoi(argv[i + 1]); gxr_set_upscale(g_set.upscale, g_set.sharp); }
-        else if (!strcmp(argv[i], "--scale")) { extern void gxr_set_quality(int, int); extern int g_cfg_aniso; g_cfg_scale = atoi(argv[i + 1]); g_set.scale = g_cfg_scale; gxr_set_quality(g_cfg_scale, g_cfg_aniso); }
-        else if (!strcmp(argv[i], "--aniso")) { extern void gxr_set_quality(int, int); g_cfg_aniso = atoi(argv[i + 1]); g_set.aniso = g_cfg_aniso; gxr_set_quality(g_cfg_scale, g_cfg_aniso); }
-        else if (!strcmp(argv[i], "--window") && i + 2 < argc) { extern void platform_set_window(int, int); platform_set_window(atoi(argv[i + 1]), atoi(argv[i + 2])); i++; }
-        else if (!strcmp(argv[i], "--fullscreen")) { extern int g_start_fullscreen; g_start_fullscreen = 1; i--; }
-        else if (!strcmp(argv[i], "--wide")) { g_widescreen = 1; g_set.widescreen = 1; i--; }      /* écran large 16:9 (rendu natif du jeu) */
-        else if (!strcmp(argv[i], "--no-wide")) { g_widescreen = 0; g_set.widescreen = 0; i--; }
-        else if (!strcmp(argv[i], "--uncapped")) { extern int g_uncapped; g_uncapped = 1; g_set.limit60 = 0; i--; }
-        else if (!strcmp(argv[i], "--lang")) { int v = atoi(argv[i + 1]); g_set.language = v < 1 ? 1 : v > 6 ? 6 : v; }        /* langue de la console (SCGetLanguage) */
-        else if (!strcmp(argv[i], "--soundmode")) { int v = atoi(argv[i + 1]); g_set.soundmode = v < 0 ? 0 : v > 2 ? 2 : v; }
-        else if (!strcmp(argv[i], "--clock")) g_set.clock = strtoll(argv[i + 1], NULL, 10);                                      /* AAAAMMJJHHMM ; 0 = horloge du PC */
-        else if (!strcmp(argv[i], "--speed")) { extern double g_speed; g_speed = atof(argv[i + 1]); if (g_speed < 0.1) g_speed = 1.0; }
+    for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "--dol") && i + 1 < argc) dol = argv[++i];
+        else if (!strcmp(argv[i], "--files") && i + 1 < argc) g_files_root = argv[++i];
+        else if (!strcmp(argv[i], "--shot") && i + 2 < argc) { g_shot_frame = atoi(argv[i + 1]); g_shot_path = argv[i + 2]; i += 2; }
+        else if (!strcmp(argv[i], "--shot-every") && i + 2 < argc) { g_shot_every = atoi(argv[i + 1]); g_shot_dir = argv[i + 2]; i += 2; }
+        else if (!strcmp(argv[i], "--exit-after-shot")) g_exit_after_shot = 1;
+        else if (!strcmp(argv[i], "--hidden")) g_show_window = 0;
+        else if (!strcmp(argv[i], "--press") && i + 1 < argc) input_set_script(argv[++i]);
+        else if (!strcmp(argv[i], "--pointer") && i + 2 < argc) { extern float fixed_px, fixed_py; fixed_px = (float)atof(argv[i + 1]); fixed_py = (float)atof(argv[i + 2]); i += 2; }
+        else if (!strcmp(argv[i], "--path") && i + 1 < argc) { extern void input_set_path(const char*); input_set_path(argv[++i]); }
+        else if (!strcmp(argv[i], "--diff") && i + 1 < argc) { extern int diff_at; diff_at = atoi(argv[++i]); }
+        else if (!strcmp(argv[i], "--nand") && i + 1 < argc) g_nand_root = argv[++i];
+        else if (!strcmp(argv[i], "--mute")) { extern int g_audio_mute; g_audio_mute = 1; }
+        else if (!strcmp(argv[i], "--hostprof") && i + 1 < argc) i++;
+        else if (!strcmp(argv[i], "--auto") && i + 1 < argc) { extern void input_set_auto(const char*); input_set_auto(argv[++i]); }
+        else if (!strcmp(argv[i], "--det")) { extern int g_det; g_det = 1; }
+        else if (!strcmp(argv[i], "--upscale") && i + 1 < argc) { extern void gxr_set_upscale(int, int); int u = atoi(argv[++i]); g_set.upscale = u < 0 ? 0 : u > 2 ? 2 : u; gxr_set_upscale(g_set.upscale, g_set.sharp); }   /* 1 = AMD FSR 1, 2 = NVIDIA NIS */
+        else if (!strcmp(argv[i], "--sharp") && i + 1 < argc) { extern void gxr_set_upscale(int, int); g_set.sharp = atoi(argv[++i]); gxr_set_upscale(g_set.upscale, g_set.sharp); }
+        else if (!strcmp(argv[i], "--scale") && i + 1 < argc) { extern void gxr_set_quality(int, int); extern int g_cfg_aniso; g_cfg_scale = atoi(argv[++i]); g_set.scale = g_cfg_scale; gxr_set_quality(g_cfg_scale, g_cfg_aniso); }
+        else if (!strcmp(argv[i], "--aniso") && i + 1 < argc) { extern void gxr_set_quality(int, int); g_cfg_aniso = atoi(argv[++i]); g_set.aniso = g_cfg_aniso; gxr_set_quality(g_cfg_scale, g_cfg_aniso); }
+        else if (!strcmp(argv[i], "--window") && i + 2 < argc) { extern void platform_set_window(int, int); platform_set_window(atoi(argv[i + 1]), atoi(argv[i + 2])); i += 2; }
+        else if (!strcmp(argv[i], "--fullscreen")) { extern int g_start_fullscreen; g_start_fullscreen = 1; }
+        else if (!strcmp(argv[i], "--wide")) { g_widescreen = 1; g_set.widescreen = 1; }      /* écran large 16:9 (rendu natif du jeu) */
+        else if (!strcmp(argv[i], "--no-wide")) { g_widescreen = 0; g_set.widescreen = 0; }
+        else if (!strcmp(argv[i], "--uncapped")) { extern int g_uncapped; g_uncapped = 1; g_set.limit60 = 0; }
+        else if (!strcmp(argv[i], "--lang") && i + 1 < argc) { int v = atoi(argv[++i]); g_set.language = v < 1 ? 1 : v > 6 ? 6 : v; }        /* langue de la console (SCGetLanguage) */
+        else if (!strcmp(argv[i], "--soundmode") && i + 1 < argc) { int v = atoi(argv[++i]); g_set.soundmode = v < 0 ? 0 : v > 2 ? 2 : v; }
+        else if (!strcmp(argv[i], "--clock") && i + 1 < argc) g_set.clock = strtoll(argv[++i], NULL, 10);                                      /* AAAAMMJJHHMM ; 0 = horloge du PC */
+        else if (!strcmp(argv[i], "--speed") && i + 1 < argc) { extern double g_speed; g_speed = atof(argv[++i]); if (g_speed < 0.1) g_speed = 1.0; }
+        else if (!strcmp(argv[i], "--net")) { extern int g_net_enable; g_net_enable = 1; }
+        else if (!strcmp(argv[i], "--net-port") && i + 1 < argc) { extern int g_net_port; g_net_port = atoi(argv[++i]); }
+        else if (!strcmp(argv[i], "--net-peer") && i + 1 < argc) { extern const char* g_net_peer; g_net_peer = argv[++i]; }
+        else if (!strcmp(argv[i], "--ds-save") && i + 1 < argc) { extern const char* g_ds_save_path; g_ds_save_path = argv[++i]; }
 #ifdef PPC_TRACE
-        else if (!strcmp(argv[i], "--profile")) { prof_run = 1; CreateThread(NULL, 0, sampler, NULL, 0, NULL); i--; }
-        else if (!strcmp(argv[i], "--watchdog")) CreateThread(NULL, 0, watchdog, (LPVOID)(intptr_t)atoi(argv[i + 1]), 0, NULL);
+        else if (!strcmp(argv[i], "--profile")) { prof_run = 1; CreateThread(NULL, 0, sampler, NULL, 0, NULL); }
+        else if (!strcmp(argv[i], "--watchdog") && i + 1 < argc) CreateThread(NULL, 0, watchdog, (LPVOID)(intptr_t)atoi(argv[++i]), 0, NULL);
 #endif
     }
-    for (int i = 1; i < argc; i++) if (!strcmp(argv[i], "--exit-after-shot")) g_exit_after_shot = 1;   /* la boucle ci-dessus ignore un dernier argument isolé */
-    if (argc > 1 && !strcmp(argv[argc - 1], "--wide")) { g_widescreen = 1; g_set.widescreen = 1; }
-    if (argc > 1 && !strcmp(argv[argc - 1], "--no-wide")) { g_widescreen = 0; g_set.widescreen = 0; }
     if (g_widescreen) hle_log("[video] ecran large 16:9 (SCGetAspectRatio = 1)\n");
     {   /* essais --det : NAND séparée (sans la sauvegarde du joueur), sauf --nand explicite ; les scénarios partent d'une nouvelle partie */
         extern int g_det; int has_nand = 0;

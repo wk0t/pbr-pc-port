@@ -6,6 +6,7 @@ __pycache__/
 *.pyc
 *.log
 pbr-settings.cfg
+pbr-padmap.cfg
 capture-*.bmp
 launcher/config.json
 launcher/common-key.txt
@@ -14,5 +15,5 @@ PBR-Launcher.exe
 python313.dll
 ucrtbase.dll
 VCRUNTIME140.dll
-runtime/
-mods/
+/runtime/
+/mods/

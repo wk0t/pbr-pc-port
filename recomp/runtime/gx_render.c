@@ -452,7 +452,8 @@ params:
         int gxmip = (mn == 1 || mn == 2 || mn == 5 || mn == 6) && !e->is_copy && e->w >= 2 && e->h >= 2 && maxlod > 0;
         int usemip = enh || gxmip;
         int minf = enh ? 0x2703 : gxmip ? (mn == 1 ? 0x2700 : mn == 2 ? 0x2702 : mn == 5 ? 0x2701 : 0x2703) : (mn >= 4 ? GL_LINEAR : GL_NEAREST);
-        if (ws > 2) ws = 0; if (wt > 2) wt = 0;
+        if (ws > 2) ws = 0;
+        if (wt > 2) wt = 0;
         uint64_t sig = (uint64_t)(enh ? g_aniso : 0) | ((uint64_t)(uint8_t)bias << 8) | ((uint64_t)minlod << 16) | ((uint64_t)maxlod << 24) | ((uint64_t)usemip << 32);
         if (e->wrap_s != ws || e->wrap_t != wt || e->mag != mag || e->min != minf || e->psig != sig) {
             glBindTexture(GL_TEXTURE_2D, e->tex);
@@ -1409,7 +1410,8 @@ static void apply_state(Prog* pr, int nst) {
     int sx = sco_x(), sy = sco_y();
     int x0 = (int)((stl >> 12) & 0xFFF) - sx, y0 = (int)(stl & 0xFFF) - sy, x1 = (int)((sbr >> 12) & 0xFFF) - sx, y1 = (int)(sbr & 0xFFF) - sy;
     if (x1 >= x0 && y1 >= y0 && x1 < 2048 && y1 < 2048 && x0 > -400 && y0 > -400) {
-        if (x0 < 0) x0 = 0; if (y0 < 0) y0 = 0;
+        if (x0 < 0) x0 = 0;
+        if (y0 < 0) y0 = 0;
         glEnable(GL_SCISSOR_TEST); glScissor(x0 * g_scale, (EFB_H - (y1 + 1)) * g_scale, (x1 - x0 + 1) * g_scale, (y1 - y0 + 1) * g_scale);
     } else glDisable(GL_SCISSOR_TEST);
 
@@ -1617,13 +1619,13 @@ static int expand_lines(int prim, int* pcount, uint32_t* tidx, int cull) {
         if (prim == 5) { ia = sgi * 2; ib = sgi * 2 + 1; } else if (prim == 6) { ia = sgi; ib = sgi + 1; } else { ia = ib = sgi; }
         const RV* a = &vbuf[ia]; const RV* b = &vbuf[ib];
         if (a->clip[3] <= 0.0f || b->clip[3] <= 0.0f) continue;
-        float ox, oy, oxp, oyp;   /* decalages en NDC : perpendiculaire (ox,oy) et, pour un point, axe (oxp,oyp) */
+        float ox, oy, oyp;   /* decalages en NDC : perpendiculaire (ox,oy) et, pour un point, axe vertical (oyp) */
         float ax = a->clip[0] / a->clip[3], ay = a->clip[1] / a->clip[3], bx = b->clip[0] / b->clip[3], by = b->clip[1] / b->clip[3];
-        if (prim == 7) { ox = hw * sx; oy = 0; oxp = 0; oyp = hw * sy; }
+        if (prim == 7) { ox = hw * sx; oy = 0; oyp = hw * sy; }
         else {
             float dx = (bx - ax) / sx, dy = (by - ay) / sy, l = sqrtf(dx * dx + dy * dy);
             if (l < 1e-6f) { dx = 1; dy = 0; l = 1; }
-            ox = -dy / l * hw * sx; oy = dx / l * hw * sy; oxp = oyp = 0;
+            ox = -dy / l * hw * sx; oy = dx / l * hw * sy; oyp = 0;
         }
         RV* q = &vbuf[base + (size_t)nv];
         q[0] = *a; q[1] = *a; q[2] = *b; q[3] = *b;
@@ -1855,7 +1857,8 @@ static GLuint conv_tex, conv_fbo; static int conv_w, conv_h;
 static void conv_prepare(int tw, int th) {
     if (!conv_fbo) glGenFramebuffers(1, &conv_fbo);
     if (!conv_tex || tw > conv_w || th > conv_h) {
-        if (tw > conv_w) conv_w = tw; if (th > conv_h) conv_h = th;
+        if (tw > conv_w) conv_w = tw;
+        if (th > conv_h) conv_h = th;
         if (!conv_tex) glGenTextures(1, &conv_tex);
         glBindTexture(GL_TEXTURE_2D, conv_tex);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, conv_w, conv_h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
@@ -2286,32 +2289,40 @@ static void color_post(int x0, int y0, int dw, int dh) {
     glDrawArrays(GL_TRIANGLES, 0, 3);
 }
 
-/* Antialiasage FXAA (post-traitement, comme un jeu PC) : relit la zone de l'image à l'écran et la réécrit en lissant les
- * contours (détection de luma sur 4 voisins, mélange le long du contour). aa : 0 off, 1 activé, 2 fort. Lu à chaque image :
- * modifiable en direct depuis le menu F1. Coûte une relecture + un dessin de plus, seulement si activé. */
+/* Antialiasage FXAA (post-traitement type FXAA 3.11) : relit la zone de l'image à l'écran en échantillonnage bilinéaire
+ * (GL_LINEAR), calcule le gradient de luminance sur les 4 coins (NW/NE/SW/SE) et filtre le long du contour avec garde
+ * min/max (préserve le texte fin et les étoiles 1 px tout en lissant les diagonales 3D). aa : 0 off, 1 activé, 2 fort. */
 static void aa_post(int x0, int y0, int dw, int dh) {
     extern Settings g_set;
     if (g_set.aa <= 0) return;
-    static GLuint prog, tex, u_pix, u_str; static int tw, th;
+    static GLuint prog, tex, u_pix, u_cfg; static int tw, th;
     if (!prog) {
         const char* vs = "#version 330 core\nout vec2 v_uv;\nvoid main(){ vec2 p=vec2((gl_VertexID<<1)&2, gl_VertexID&2); v_uv=p; gl_Position=vec4(p*2.0-1.0,0.0,1.0); }\n";
-        const char* fs = "#version 330 core\nin vec2 v_uv; out vec4 o; uniform sampler2D u_tex; uniform vec2 u_pix; uniform float u_str;\n"
+        const char* fs = "#version 330 core\nin vec2 v_uv; out vec4 o; uniform sampler2D u_tex; uniform vec2 u_pix; uniform vec4 u_cfg;\n"
                          "float lum(vec3 c){ return dot(c, vec3(0.299, 0.587, 0.114)); }\n"
-                         "void main(){ vec3 c=texture(u_tex,v_uv).rgb; float lC=lum(c);\n"
-                         " float lN=lum(texture(u_tex,v_uv+vec2(0.0,-u_pix.y)).rgb);\n"
-                         " float lS=lum(texture(u_tex,v_uv+vec2(0.0, u_pix.y)).rgb);\n"
-                         " float lW=lum(texture(u_tex,v_uv+vec2(-u_pix.x,0.0)).rgb);\n"
-                         " float lE=lum(texture(u_tex,v_uv+vec2( u_pix.x,0.0)).rgb);\n"
-                         " float lMin=min(lC,min(min(lN,lS),min(lW,lE))); float lMax=max(lC,max(max(lN,lS),max(lW,lE)));\n"
+                         "void main(){\n"
+                         " vec3 rgbM=texture(u_tex,v_uv).rgb;\n"
+                         " float lM=lum(rgbM);\n"
+                         " float lNW=lum(texture(u_tex,v_uv+vec2(-u_pix.x,-u_pix.y)).rgb);\n"
+                         " float lNE=lum(texture(u_tex,v_uv+vec2( u_pix.x,-u_pix.y)).rgb);\n"
+                         " float lSW=lum(texture(u_tex,v_uv+vec2(-u_pix.x, u_pix.y)).rgb);\n"
+                         " float lSE=lum(texture(u_tex,v_uv+vec2( u_pix.x, u_pix.y)).rgb);\n"
+                         " float lMin=min(lM,min(min(lNW,lNE),min(lSW,lSE)));\n"
+                         " float lMax=max(lM,max(max(lNW,lNE),max(lSW,lSE)));\n"
                          " float range=lMax-lMin;\n"
-                         " if (range < max(0.0625, lMax*0.125)) { o=vec4(c,1.0); return; }\n"
-                         " vec2 off = (abs(lW-lE) > abs(lN-lS)) ? vec2(0.0, u_pix.y) : vec2(u_pix.x, 0.0);\n"
-                         " vec3 c1=texture(u_tex,v_uv-off).rgb; vec3 c2=texture(u_tex,v_uv+off).rgb;\n"
-                         " float b=clamp(range*6.0,0.0,1.0)*u_str;\n"
-                         " o=vec4(mix(c, mix(c1,c2,0.5), b), 1.0); }\n";
+                         " if (range < max(u_cfg.z, lMax*u_cfg.y)) { o=vec4(rgbM,1.0); return; }\n"
+                         " vec2 dir=vec2(-((lNW+lNE)-(lSW+lSE)), ((lNW+lSW)-(lNE+lSE)));\n"
+                         " float dirRed=max((lNW+lNE+lSW+lSE)*(0.25/8.0), 1.0/128.0);\n"
+                         " float rcpMin=1.0/(min(abs(dir.x),abs(dir.y))+dirRed);\n"
+                         " dir=clamp(dir*rcpMin, vec2(-u_cfg.x), vec2(u_cfg.x))*u_pix;\n"
+                         " vec3 rgbA=0.5*(texture(u_tex,v_uv+dir*(1.0/3.0-0.5)).rgb+texture(u_tex,v_uv+dir*(2.0/3.0-0.5)).rgb);\n"
+                         " vec3 rgbB=rgbA*0.5+0.25*(texture(u_tex,v_uv+dir*(-0.5)).rgb+texture(u_tex,v_uv+dir*0.5).rgb);\n"
+                         " float lB=lum(rgbB);\n"
+                         " o=vec4((lB<lMin || lB>lMax) ? rgbA : rgbB, 1.0);\n"
+                         "}\n";
         GLuint v = compile(GL_VERTEX_SHADER, vs), f = compile(GL_FRAGMENT_SHADER, fs);
         prog = glCreateProgram(); glAttachShader(prog, v); glAttachShader(prog, f); glLinkProgram(prog);
-        u_pix = (GLuint)glGetUniformLocation(prog, "u_pix"); u_str = (GLuint)glGetUniformLocation(prog, "u_str");
+        u_pix = (GLuint)glGetUniformLocation(prog, "u_pix"); u_cfg = (GLuint)glGetUniformLocation(prog, "u_cfg");
         glUseProgram(prog); glUniform1i(glGetUniformLocation(prog, "u_tex"), 0);
         glGenTextures(1, &tex);
     }
@@ -2319,7 +2330,7 @@ static void aa_post(int x0, int y0, int dw, int dh) {
     if (tw != dw || th != dh) {
         tw = dw; th = dh;
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, dw, dh, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     }
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -2328,7 +2339,8 @@ static void aa_post(int x0, int y0, int dw, int dh) {
     glViewport(x0, y0, dw, dh);
     glUseProgram(prog);
     glUniform2f((GLint)u_pix, 1.0f / dw, 1.0f / dh);
-    glUniform1f((GLint)u_str, g_set.aa == 2 ? 1.0f : 0.6f);
+    if (g_set.aa == 2) glUniform4f((GLint)u_cfg, 8.0f, 0.125f, 0.0312f, 0.0f);
+    else               glUniform4f((GLint)u_cfg, 4.0f, 0.166f, 0.0625f, 0.0f);
     glBindVertexArray(vao);
     glDrawArrays(GL_TRIANGLES, 0, 3);
 }
@@ -2381,9 +2393,9 @@ static uint32_t shc_tag(void) {
 }
 static void shc_open(void) {
     if (getenv("PBR_NOSHADERCACHE")) return;
-    pGetProgramBinary = (PFN_GetProgramBinary)wglGetProcAddress("glGetProgramBinary");
-    pProgramBinary = (PFN_ProgramBinary)wglGetProcAddress("glProgramBinary");
-    pProgramParameteri = (PFN_ProgramParameteri)wglGetProcAddress("glProgramParameteri");
+    pGetProgramBinary = (PFN_GetProgramBinary)(void*)wglGetProcAddress("glGetProgramBinary");
+    pProgramBinary = (PFN_ProgramBinary)(void*)wglGetProcAddress("glProgramBinary");
+    pProgramParameteri = (PFN_ProgramParameteri)(void*)wglGetProcAddress("glProgramParameteri");
     if (!pGetProgramBinary || !pProgramBinary || !pProgramParameteri) { hle_log("[gl] binaires de programmes indisponibles : pas de cache de shaders\n"); return; }
     const char* path = getenv("PBR_SHADERCACHE"); if (!path) path = "build\\recomp\\shader-cache.bin";
     /* Accès exclusif : une seconde instance du jeu (essais en parallèle) se passe du cache au lieu d'écrire en même temps dans le fichier. */

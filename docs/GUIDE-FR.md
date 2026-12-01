@@ -47,14 +47,14 @@ Cliquez sur **JOUER**. Le lanceur se réduit pendant la partie (désactivable da
 | --- | --- |
 | Résolution interne | Rendu 3D de 1× à 8× la résolution de la Wii (de 480p à la 4K et au-delà). Plus haut = plus net, demande une carte plus puissante. |
 | Filtrage anisotrope | Textures plus nettes vues de biais (2× à 16×). |
-| Antialiasage (FXAA) | Lisse les contours du rendu 3D en post-traitement, comme l'anti-crénelage d'un jeu PC (désactivé / activé / fort). |
+| Antialiasage (FXAA) | Lisse les contours du rendu 3D par filtre FXAA 3.11 sur luminance en sous-pixels (désactivé / activé / fort). |
 | Mise à l'échelle | Agrandissement de l'image vers la fenêtre : bilinéaire, AMD FSR 1 ou NVIDIA Image Scaling (NIS). FSR/NIS n'agissent que si la fenêtre est plus grande que la résolution interne. DLSS est impossible (API propriétaire, pas d'OpenGL). |
 | Netteté (FSR / NIS) | Force de la passe d'affinage. |
 | Taille de la fenêtre | Taille de la fenêtre en mode fenêtré : préréglages ou largeur × hauteur personnalisée. |
 | Format d'affichage | Format conservé (bandes noires), étiré, ou pixels entiers (640 ou 854 × 480·k, image nette). |
 | Plein écran | Plein écran sans bordure ; F11 ou Alt+Entrée en jeu. |
 | Écran large 16:9 | Mode large natif du jeu, comme une Wii réglée en 16:9 (pris en compte au lancement). |
-| Synchronisation verticale | Supprime les déchirures d'image. |
+| Synchronisation verticale | Supprime les déchirures et cale directement la cadence 60 Hz sur le VSync sur écran 60 Hz (repli automatique si désactivé par le pilote). |
 | Limiter à 60 images/s | La logique du jeu tourne à 60 Hz ; décocher accélère tout le jeu (plus rapide, pas plus fluide). |
 | Afficher le compteur d'images | Images par seconde dans un coin. |
 
@@ -73,6 +73,8 @@ Résumé des commandes clavier, souris et manette (section 7).
 ### Sauvegardes
 Copie datée de votre sauvegarde en zip, restauration d'une copie, ou importation d'un dossier de sauvegarde Dolphin. Une copie datée est toujours faite avant un remplacement (`build\recomp\save-backups\`).
 
+- **Importation Nintendo DS** (`--ds-save`) : sélectionnez une sauvegarde Gen 4 de 512 Ko `.sav` ou `.dsv` DeSmuME (Diamant, Perle, Platine, Or HeartGold, Argent SoulSilver), puis lancez le jeu et ouvrez **Stock → Copier des Pokémon** pour importer nativement votre équipe et vos 18 boîtes PC.
+
 ### Avancé
 | Option | Effet |
 | --- | --- |
@@ -81,6 +83,7 @@ Copie datée de votre sauvegarde en zip, restauration d'une copie, ou importatio
 | Pause hors de la fenêtre | Le jeu se met en pause (avec un message) quand vous passez à une autre fenêtre. |
 | Réduire le lanceur | Cache le lanceur pendant la partie. |
 | Dossier des sauvegardes / Vider le cache de shaders / Réglages par défaut | Boutons d'entretien. |
+| Réseau PC-à-PC (Wi-Fi LAN / UDP) | Active l'émulation CWF Nintendo en UDP (`--net`, `--net-port`, `--net-peer IP[:PORT]`) : découverte automatique sur le réseau local ou en multi-instances (`27900–27907`), ou connexion directe vers une adresse IP/VPN distante. |
 | Mods | Remplacement et extraction de textures (section 9) ; un dossier de packs personnalisé peut être réglé (vide = `mods\textures`). |
 | Outils | Chemins de DolphinTool (seulement pour extraire les images RVZ/WIA/GCZ) et de gcc, et installation de gcc. |
 | Lancement | Arguments supplémentaires pour le jeu (ex. `--uncapped`) ; **Voir la ligne de commande** l'affiche. |

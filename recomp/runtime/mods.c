@@ -149,7 +149,8 @@ uint8_t* mods_texture(const uint8_t* src, size_t nbytes, int w, int h, int fmt, 
     uint64_t th = mods_xxh64(src, nbytes, 0), lh = 0; int isc = fmt == 8 || fmt == 9 || fmt == 10;
     if (isc && pal) {
         int lo, hi; pal_range(src, nbytes, fmt, &lo, &hi);
-        if (hi >= pal_entries) hi = pal_entries - 1; if (lo > hi) lo = hi;
+        if (hi >= pal_entries) hi = pal_entries - 1;
+        if (lo > hi) lo = hi;
         uint8_t buf[2 * 16384]; int n = hi - lo + 1;
         for (int i = 0; i < n; i++) { buf[2 * i] = (uint8_t)(pal[lo + i] >> 8); buf[2 * i + 1] = (uint8_t)pal[lo + i]; }
         lh = mods_xxh64(buf, (size_t)n * 2, 0);

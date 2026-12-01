@@ -20,9 +20,11 @@
 | `gx_render.c` | GX → OpenGL 3.3: vertex transform and lighting on the CPU (bit-exact decoder), TEV combiner generated as GLSL (integer model), textures and TLUT decoding with a hashed cache invalidated like the hardware (`GXInvalidateTexAll`), EFB copies (lazy write-back with guard pages), fog, indirect textures, FSR 1 / NIS presentation, persistent shader binary cache |
 | `ax_mixer.c`, `ax_aux.c`, `hle_audio.c`, `audio_out.c` | the game's AX library runs as is; the DSP command list is interpreted on the host (ADPCM, mixing, aux buses / reverb), output through waveOut |
 | `hle_input.c` | KPAD/WPAD: mouse pointer, keyboard, gamepads (XInput + DirectInput fallback), remappable mapping `pbr-padmap.cfg`, `--padlist` |
-| `hle_nand.c` | NAND file API on a host folder (`build/recomp/nand`) |
-| `hle_misc.c` | system configuration (SC: language, sound mode, aspect ratio), IOS stubs |
-| `menu.c`, `platform.c` | in-game settings menu, window, presentation, screenshots |
+| `hle_nand.c` | NAND file API on a host folder (`build/recomp/nand`), plus local `nwc24msg.cfg` synthesis under `--net` |
+| `hle_misc.c` | system configuration (SC: language, sound mode, aspect ratio), IOS/NCD/IPC network emulation under `--net` |
+| `hle_dwc.c` | Winsock2 UDP HLE for 29 DWC functions (LAN broadcast, localhost multi-instance `27900–27907`, `--net-peer` unicast) |
+| `hle_ds.c` | Gen 4 DS `.sav`/`.dsv` (Diamond/Pearl/Platinum/HG/SS) virtual DS Copy Pokémon HLE (`WiFiMPDL` → `WiFiMP` → `pseudo:savedata/*`) |
+| `menu.c`, `platform.c` | in-game settings menu (F1), window, VSync-locked 60 Hz presentation, screenshots |
 
 ## Determinism and tests
 
@@ -42,9 +44,9 @@
 ## Roadmap
 
 1. **Above 60 fps (frame interpolation).** Keep the game at 60 Hz and render extra frames between two game frames by interpolating the position and projection matrices of matching draws (same display list, same vertex data), as RT64 does for N64 recompilations; fall back to the real frame when draws do not match. Needs a per-frame draw record, a matching pass and a second render of the scene per in-between frame.
-2. **Frame pacing with vertical sync.** Drive the game's 60 Hz retrace from the display's vertical blank when the monitor runs at 60 Hz, instead of an independent timer, to avoid an occasional repeated frame.
-3. **Online play.** Answer the NCD network-status requests, then replace the Nintendo Wi-Fi Connection (DWC) calls with local PC-to-PC discovery (UDP broadcast) and transport.
-4. **DS link.** Replace the wireless DS program (`child0.srl`) with an importer that reads a DS save supplied by the player.
+2. **Implemented in v1.3.0 — Frame pacing with vertical sync.** `platform.c` / `gp_thread.c` / `hle_sys.c` detect 58–62 Hz displays and verify real `SwapBuffers` cadence to drive the 60 Hz VI retrace directly from VSync (1-frame pipeline) with automatic fallback if the driver disables VSync.
+3. **Implemented in v1.3.0 — PC-to-PC online play over UDP.** `hle_dwc.c` + `hle_misc.c` answer NCD/IPC/NWC24 and replace 29 DWC functions with direct Winsock2 UDP (LAN broadcast, localhost multi-instance, `--net-peer IP[:PORT]`). Future work: WAN NAT traversal / friend-code roster sync.
+4. **Implemented in v1.3.0 — Gen 4 DS save import.** `hle_ds.c` transparently drives PBR's own `WiFiMPDL` → `WiFiMP` → `pseudo:savedata/*` Copy Pokémon pipeline from a player-supplied 512 KB `.sav`/`.dsv` (Diamond/Pearl/Platinum/HG/SS).
 
 ## Known limits
 

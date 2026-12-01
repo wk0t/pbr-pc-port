@@ -12,12 +12,52 @@
 # Fonctions sans nom dans symbols.txt, remplacées par adresse.
 # fn_802EA66C : NANDCheckAsync(blocs, inodes, u32* reponse, callback, bloc) ; le vrai code interroge le service ES d'IOS.
 addr: 0x802EA66C NANDCheckAsync
-# Test de connexion Internet de la CWF (requête NAS via /dev/net/ip/top, fn_802F60C4) : sous PBR_NET=1,
-# réussi localement (pas de serveurs Nintendo) ; sinon échec -0x4c comme avant (erreur 50199).
+# Test de connexion Internet de la CWF (requête NAS via /dev/net/ip/top, fn_802F60C4) : sous --net / PBR_NET=1,
+# réussi localement (les serveurs Nintendo sont fermés ; transport PC-à-PC en UDP dans hle_dwc.c).
 addr: 0x802F60C4 NetConnTest
-# DWC (Wi-Fi) : émulation locale sous PBR_NET=1 (serveurs Nintendo fermés) — succès local + rappel result=0.
+# DWC (Wi-Fi PC-à-PC en UDP, hle_dwc.c) : actif uniquement sous --net / PBR_NET=1.
+addr: 0x80321BFC DWC_InitFriendsMatch
+addr: 0x80321E84 DWC_ShutdownFriendsMatch
+addr: 0x80321FEC DWC_ProcessFriendsMatch
 addr: 0x80322260 DWC_LoginAsync
 addr: 0x803223C4 DWC_UpdateServersAsync
+addr: 0x8031F484 DWC_SetBuddyFriendCallback
+addr: 0x8031F2E4 DWC_SetOwnStatusData
+addr: 0x8031F198 DWC_GetFriendStatusDataSC
+addr: 0x80322950 DWC_SetConnectionClosedCallback
+addr: 0x80322978 DWC_CloseAllConnectionsHard
+addr: 0x80322A70 DWC_CloseConnectionHard
+addr: 0x80322B9C DWC_GetNumConnectionHost
+addr: 0x80322BF8 DWC_GetMyAID
+addr: 0x80322C58 DWC_GetAIDBitmap
+addr: 0x80322DC8 DWC_IsValidAID
+addr: 0x80322E74 DWC_GetState
+addr: 0x803224B0 DWC_ConnectToAnybodyAsync
+addr: 0x803225B8 DWC_SetupGameServer
+addr: 0x803226C4 DWC_ConnectToGameServerAsync
+addr: 0x803243B0 DWC_CancelMatching
+addr: 0x80324440 DWC_AddMatchKeyInt
+addr: 0x80324800 DWC_GetMatchIntValue
+addr: 0x8032488C DWC_SetMatchingOption
+addr: 0x80330D88 DWC_SendUnreliable
+addr: 0x80330E7C DWC_SetRecvBuffer
+addr: 0x80330EEC DWC_Ping
+addr: 0x80330F94 DWC_SetUserSendCallback
+addr: 0x80330FB4 DWC_SetUserRecvCallback
+addr: 0x80330FD4 DWC_SetUserPingCallback
+# Importation DS depuis une sauvegarde Gen 4 .sav/.dsv (hle_ds.c) : transparent si --ds-save / PBR_DS_SAVE absent.
+entry-hook: 0x80263060 ds_mpdl_update
+entry-hook: 0x80263870 ds_mpdl_chgcnt
+entry-hook: 0x80262FEC ds_mpdl_isconn
+entry-hook: 0x80262F94 ds_mpdl_getmac
+entry-hook: 0x80263674 ds_mpdl_elapsed
+entry-hook: 0x802625E4 ds_mp_update
+entry-hook: 0x80262984 ds_mp_disconn
+entry-hook: 0x802604FC ds_file_open_r
+entry-hook: 0x80260580 ds_file_read
+entry-hook: 0x80260458 ds_file_busy
+entry-hook: 0x8026049C ds_file_size
+entry-hook: 0x802604F8 ds_file_close
 # Bibliothèque DSP (sans nom dans symbols.txt) : voir hle_audio.c.
 addr: 0x8029AF00 DSPCheckInit
 addr: 0x8029AE40 DSPInit
@@ -28,12 +68,6 @@ addr: 0x8029AE2C DSPSendMailToDSP
 
 # Crochet d'entree : la reverberation AXFX (code du jeu recompile) est executee par un fil hote dedie (ax_aux.c) pour liberer le fil CPU.
 entry-hook: 0x802928E4 aux_offload
-# Crochet d'entree TEST (PBR_FORCE_BT, inactif par defaut) : FieldBattleDTO_New recoit le battleType dans r3
-# et le pose en DTO[0] ; le réécrire ici force le type AVANT BattleSystem_New (setup complet 2v2).
-entry-hook: 0x803DA174 force_dto_bt
-# Même test au niveau du constructeur du BattleSystem (fn_803AB534) : ApplicationManager_Args lit le
-# global 0x80630018 ; réécrire DTO[0] à chaque entrée force le type AVANT le case 3 (création des battlers).
-entry-hook: 0x803AB534 force_battle_sys_type
 
 stub-re: ^(EXI|SI)[A-Z]
 stub-re: ^AI[A-Z]

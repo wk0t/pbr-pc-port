@@ -13,7 +13,7 @@
 #define GL_R8 0x8229
 #define GL_RED 0x1903
 
-Settings g_set = { 1, 0, 0, 1, 100, 0, 0, 1, 0, 0, 2, 3, 1, 0, 0, 0, 0, 0, 0, 100, 100, 100, 100, 0 };
+Settings g_set = { 1, 0, 0, 1, 100, 0, 0, 1, 0, 0, 2, 3, 1, 0, 0, 0, 0, 0, 0, 100, 100, 100, 100, 0, 0 };
 int g_paused;
 volatile int g_bg_paused;
 int g_menu_open;
@@ -325,7 +325,7 @@ static void activate(int i, int dir) {
     switch (i) {
     case A_CAPTURE: close_menu(); platform_request_screenshot(); break;
     case A_HELP: show_help = !show_help; break;
-    case A_DEFAULTS: { Settings d = { 1, 0, 0, 1, 100, 0, 0, 1, 0, 0, 2, 3, 1, 0, 0, 0, 0, 0, 0, 100, 100, 100, 100, 0 }; d.show_fps = g_set.show_fps; d.language = g_set.language; d.clock = g_set.clock; g_set = d; settings_apply(0); settings_save(); } break;   /* la langue et la date de la console sont conservées */
+    case A_DEFAULTS: { Settings d = { 1, 0, 0, 1, 100, 0, 0, 1, 0, 0, 2, 3, 1, 0, 0, 0, 0, 0, 0, 100, 100, 100, 100, 0, 0 }; d.show_fps = g_set.show_fps; d.language = g_set.language; d.clock = g_set.clock; g_set = d; settings_apply(0); settings_save(); } break;   /* la langue et la date de la console sont conservées */
     case A_RESUME: close_menu(); break;
     case A_QUIT: close_menu(); sched_quit(); break;
     }
@@ -384,8 +384,8 @@ static void menu_input(int w, int h, float sc, float ox, float oy) {
 }
 
 static void draw_menu(float sc, float ox, float oy, int w, int h) {
-    (void)sc; (void)ox; (void)oy; (void)w; (void)h;
-    rect(0, 0, 1280, 720, 0x000000A0);
+    /* Voile sombre sur toute la fenêtre (même hors bande 16:9 dans une fenêtre 4:3). */
+    rect(-ox / sc, -oy / sc, (float)w / sc, (float)h / sc, 0x000000A0);
     rect(PX0, 30, PW, 670, 0x1D2029F2);
     rect(PX0, 30, PW, 6, 0xFFCB05FF);
     text(PX0 + 32, 46, "Réglages", 36, 0xFFCB05FF);
@@ -409,10 +409,13 @@ static void draw_menu(float sc, float ox, float oy, int w, int h) {
             }
         }
     }
-    if (lay_n > MAXVIS) {   /* indicateur de défilement */
-        float fh = 660.0f / lay_n, fy = 124.0f + top * fh;
-        rect(PX0 + PW - 6, 124, 3, 660, 0x333950FF);
-        rect(PX0 + PW - 6, fy, 3, fh * MAXVIS > 8 ? fh * MAXVIS : 8, 0xFFCB05FF);
+    if (lay_n > MAXVIS) {   /* indicateur de défilement borné à la hauteur exacte de la liste */
+        float track_h = MAXVIS * ROWH;
+        float fh = track_h / (float)lay_n, fy = ROW0 + (float)top * fh;
+        float thumb_h = fh * MAXVIS > 12.0f ? fh * MAXVIS : 12.0f;
+        if (fy + thumb_h > ROW0 + track_h) fy = ROW0 + track_h - thumb_h;
+        rect(PX0 + PW - 8, ROW0, 4, track_h, 0x333950FF);
+        rect(PX0 + PW - 8, fy, 4, thumb_h, 0xFFCB05FF);
     }
     text(PX0 + 32, 676, "Changements appliqués immédiatement et enregistrés (pbr-settings.cfg).", 15, 0x8B90A0FF);
     if (show_help) {
@@ -442,11 +445,11 @@ static void menu_test_script(void) {   /* PBR_MENUSCRIPT="120:open,150:down,160:
         int f = atoi(t); const char* c = strchr(t, ':'); if (!c || f != frame) continue; c++;
         if (!strncmp(c, "open", 4) && !g_menu_open) menu_toggle();
         else if (!strncmp(c, "close", 5) && g_menu_open) menu_toggle();
-        else if (!strncmp(c, "down", 4)) sel = (sel + 1) % NITEMS;
-        else if (!strncmp(c, "up", 2)) sel = (sel + NITEMS - 1) % NITEMS;
+        else if (!strncmp(c, "down", 4)) { sel = (sel + 1) % NITEMS; ensure_visible(); }
+        else if (!strncmp(c, "up", 2)) { sel = (sel + NITEMS - 1) % NITEMS; ensure_visible(); }
         else if (!strncmp(c, "left", 4)) activate(sel, -1);
         else if (!strncmp(c, "right", 5)) activate(sel, 1);
-        else if (!strncmp(c, "sel", 3)) sel = atoi(c + 3) % NITEMS;
+        else if (!strncmp(c, "sel", 3)) { sel = atoi(c + 3) % NITEMS; ensure_visible(); }
     }
 }
 

@@ -213,11 +213,26 @@ static int map_file[4][MCOUNT];         /* l'action vient du fichier (remplace l
 static int map_loaded;
 static DWORD map_mtime_check; static long map_mtime;
 
-/* Sources par defaut (manette XInput standard) : A=btn12+gachette droite, B=btn13+gachette gauche,
- * X=btn14, Y=btn15, croix=POV, Start=btn4, Back=btn5, Guide=btn10. */
-static void map_defaults(int pad, int act, char out[][16], int* n) {
-    (void)pad;
+/* Sources par defaut : XInput standard (A=btn12+rt, B=btn13+lt, X=btn14, Y=btn15, Start=btn4, Back=btn5, Guide=btn10)
+ * ou manette DirectInput generique (PS/Switch Pro/USB : Croix/B=btn1, Rond/A=btn2, Carre=btn0, Triangle=btn3, Start=btn9, Select=btn8, Home=btn12). */
+static void map_defaults(int is_di, int act, char out[][16], int* n) {
     *n = 0;
+    if (is_di) {
+        switch (act) {
+        case MA: strcpy(out[(*n)++], "btn1"); strcpy(out[(*n)++], "btn2"); break;
+        case MB: strcpy(out[(*n)++], "btn0"); strcpy(out[(*n)++], "btn3"); break;
+        case M1: strcpy(out[(*n)++], "btn4"); break;
+        case M2: strcpy(out[(*n)++], "btn5"); break;
+        case MPLUS: strcpy(out[(*n)++], "btn9"); break;
+        case MMINUS: strcpy(out[(*n)++], "btn8"); break;
+        case MUP: strcpy(out[(*n)++], "pov0"); strcpy(out[(*n)++], "axis1-"); break;
+        case MDOWN: strcpy(out[(*n)++], "pov4"); strcpy(out[(*n)++], "axis1+"); break;
+        case MLEFT: strcpy(out[(*n)++], "pov6"); strcpy(out[(*n)++], "axis0-"); break;
+        case MRIGHT: strcpy(out[(*n)++], "pov2"); strcpy(out[(*n)++], "axis0+"); break;
+        case MHOME: strcpy(out[(*n)++], "btn12"); break;
+        }
+        return;
+    }
     switch (act) {
     case MA: strcpy(out[(*n)++], "btn12"); strcpy(out[(*n)++], "rt"); break;
     case MB: strcpy(out[(*n)++], "btn13"); strcpy(out[(*n)++], "lt"); break;
@@ -225,18 +240,55 @@ static void map_defaults(int pad, int act, char out[][16], int* n) {
     case M2: strcpy(out[(*n)++], "btn15"); break;
     case MPLUS: strcpy(out[(*n)++], "btn4"); break;
     case MMINUS: strcpy(out[(*n)++], "btn5"); break;
-    case MUP: strcpy(out[(*n)++], "pov0"); break;
-    case MDOWN: strcpy(out[(*n)++], "pov4"); break;
-    case MLEFT: strcpy(out[(*n)++], "pov6"); break;
-    case MRIGHT: strcpy(out[(*n)++], "pov2"); break;
+    case MUP: strcpy(out[(*n)++], "pov0"); strcpy(out[(*n)++], "axis1+"); break;
+    case MDOWN: strcpy(out[(*n)++], "pov4"); strcpy(out[(*n)++], "axis1-"); break;
+    case MLEFT: strcpy(out[(*n)++], "pov6"); strcpy(out[(*n)++], "axis0-"); break;
+    case MRIGHT: strcpy(out[(*n)++], "pov2"); strcpy(out[(*n)++], "axis0+"); break;
     case MHOME: strcpy(out[(*n)++], "btn10"); break;
+    }
+}
+
+static const char* padmap_path(void) {
+    static const char* p;
+    static int init;
+    if (!init) { init = 1; p = getenv("PBR_PADMAP"); if (!p || !*p) p = "pbr-padmap.cfg"; }
+    return p;
+}
+
+static void map_add_tok(int pad, int act, const char* tok, size_t len) {
+    while (len && (*tok == ' ' || *tok == '\t')) { tok++; len--; }
+    while (len && (tok[len - 1] == ' ' || tok[len - 1] == '\t')) len--;
+    if (!len || len >= 16) return;
+    char tmp[16]; memcpy(tmp, tok, len); tmp[len] = 0;
+    if (!strcmp(tmp, "none")) { map_file[pad][act] = 1; map_n[pad][act] = 0; return; }
+    if (!map_file[pad][act]) map_n[pad][act] = 0;
+    map_file[pad][act] = 1;
+    if (map_n[pad][act] < MAXSRC) { strcpy(map_src[pad][act][map_n[pad][act]], tmp); map_n[pad][act]++; }
+}
+
+/* Découpe une liste de sources : virgule « , » (nouveau format) ou « + » (ancien format, sans couper axis0+..axis5+). */
+static void map_parse_val(int pad, int act, const char* val) {
+    if (!*val || !strcmp(val, "none")) { map_file[pad][act] = 1; map_n[pad][act] = 0; return; }
+    const char* s = val;
+    while (*s) {
+        while (*s == ' ' || *s == '\t' || *s == ',') s++;
+        if (!*s) break;
+        const char* p = s;
+        if (!strncmp(p, "axis", 4) && p[4] >= '0' && p[4] <= '5' && (p[5] == '+' || p[5] == '-')) {
+            p += 6;
+        } else {
+            while (*p && *p != ',' && *p != '+' && *p != ' ' && *p != '\t') p++;
+        }
+        if (p > s) map_add_tok(pad, act, s, (size_t)(p - s));
+        s = p;
+        if (*s == ',' || *s == '+') s++;
     }
 }
 
 static void map_load(void) {
     map_loaded = 1;
     memset(map_n, 0, sizeof map_n); memset(map_file, 0, sizeof map_file);
-    const char* path = getenv("PBR_PADMAP"); if (!path || !*path) path = "pbr-padmap.cfg";
+    const char* path = padmap_path();
     FILE* f = fopen(path, "r");
     if (!f) return;
     char line[256];
@@ -244,7 +296,7 @@ static void map_load(void) {
         char* h = strchr(line, '#'); if (h) *h = 0;
         char* eq = strchr(line, '='); if (!eq) continue;
         *eq = 0; char* key = line; while (*key == ' ' || *key == '\t') key++;
-        { size_t kn = strlen(key); while (kn && (key[kn-1] == ' ' || key[kn-1] == '	')) key[--kn] = 0; }
+        { size_t kn = strlen(key); while (kn && (key[kn-1] == ' ' || key[kn-1] == '\t')) key[--kn] = 0; }
         char* val = eq + 1; while (*val == ' ' || *val == '\t') val++;
         size_t n = strlen(val); while (n && (val[n-1] == '\n' || val[n-1] == '\r' || val[n-1] == ' ' || val[n-1] == '\t')) val[--n] = 0;
         char* dot = strchr(key, '.'); if (!dot) continue; *dot = 0;
@@ -252,10 +304,7 @@ static void map_load(void) {
         int pad = atoi(key + 3); if (pad < 0 || pad > 3) continue;
         int act = -1; for (int i = 0; i < MCOUNT; i++) if (!strcmp(dot + 1, ACT_NAMES[i])) { act = i; break; }
         if (act < 0) continue;
-        if (!*val || !strcmp(val, "none")) { map_file[pad][act] = 1; map_n[pad][act] = 0; continue; }
-        if (!map_file[pad][act]) map_n[pad][act] = 0;   /* premiere ligne du fichier pour cette action : remplace le defaut */
-        map_file[pad][act] = 1;
-        if (map_n[pad][act] < MAXSRC && strlen(val) < 16) { strcpy(map_src[pad][act][map_n[pad][act]], val); map_n[pad][act]++; }
+        map_parse_val(pad, act, val);
     }
     fclose(f);
     hle_log("[pad] mapping charge depuis %s\n", path);
@@ -263,9 +312,9 @@ static void map_load(void) {
 
 static void map_maybe_reload(void) {
     DWORD now = GetTickCount();
-    if (map_loaded && (int)(now - map_mtime_check) < 0) return;
+    if (map_loaded && (DWORD)(now - map_mtime_check) < 1000u) return;
     map_mtime_check = now;
-    const char* path = getenv("PBR_PADMAP"); if (!path || !*path) path = "pbr-padmap.cfg";
+    const char* path = padmap_path();
     struct _stat st;
     long mt = (_stat(path, &st) == 0) ? (long)st.st_mtime : -1;
     if (!map_loaded || mt != map_mtime) { map_mtime = mt; map_load(); }
@@ -275,13 +324,13 @@ static void map_maybe_reload(void) {
 static int src_active(const Pad* p, const char* s) {
     if (!p->present || !s || !*s) return 0;
     if (!strncmp(s, "btn", 3)) {
-        int n = atoi(s + 3); if (n < 0 || n > 127) return 0;
-        if (p->is_di) return (p->di.rgbButtons[n] & 0x80) != 0;
+        int n = atoi(s + 3); if (n < 0) return 0;
+        if (p->is_di) return n < 32 && (p->di.rgbButtons[n] & 0x80) != 0;
         return n < 16 && ((p->x.buttons >> n) & 1);
     }
     if (!strncmp(s, "pov", 3)) {
         int n = atoi(s + 3); if (n < 0 || n > 7) return 0;
-        if (p->is_di) { DWORD v = p->di.rgdwPOV[0]; if (v == 0xFFFFFFFFul) return 0; return (int)((v / 4500) % 8) == n; }
+        if (p->is_di) { DWORD v = p->di.rgdwPOV[0]; if (v == 0xFFFFFFFFul || (v & 0xFFFFu) == 0xFFFFu) return 0; return (int)(((v + 2250u) / 4500u) % 8u) == n; }
         static const WORD combos[8] = { 0x1, 0x9, 0x8, 0xA, 0x2, 0x6, 0x4, 0x5 };  /* N NE E SE S SW W NW */
         return (p->x.buttons & 0xF) == combos[n];
     }
@@ -301,7 +350,7 @@ static int src_active(const Pad* p, const char* s) {
     return 0;
 }
 
-/* Boutons Wii d'une manette, selon le mapping (fichier pbr-padmap.cfg ou defauts XInput). */
+/* Boutons Wii d'une manette, selon le mapping (fichier pbr-padmap.cfg ou defauts). */
 static uint32_t pad_buttons(int idx, const Pad* p) {
     if (!p->present || idx < 0 || idx > 3) return 0;
     map_maybe_reload();
@@ -311,7 +360,7 @@ static uint32_t pad_buttons(int idx, const Pad* p) {
         if (map_file[idx][a]) {
             for (int i = 0; i < map_n[idx][a] && !active; i++) active = src_active(p, map_src[idx][a][i]);
         } else {
-            char def[MAXSRC][16]; int dn = 0; map_defaults(idx, a, def, &dn);
+            char def[MAXSRC][16]; int dn = 0; map_defaults(p->is_di, a, def, &dn);
             for (int i = 0; i < dn && !active; i++) active = src_active(p, def[i]);
         }
         if (active) m |= ACT_BIT[a];
@@ -319,16 +368,52 @@ static uint32_t pad_buttons(int idx, const Pad* p) {
     return m;
 }
 
-/* Callback d'enumeration DirectInput : remplit une liste statique de peripheriques. */
+/* Détecte si un périphérique DirectInput est aussi une manette XInput (VID/PID avec « IG_ » dans le nom RawInput)
+ * pour éviter qu'une même manette Xbox soit comptée deux fois (XInput + DirectInput). */
+static int di_is_xinput(const GUID* prod) {
+    UINT n = 0;
+    if (GetRawInputDeviceList(NULL, &n, sizeof(RAWINPUTDEVICELIST)) != 0 || !n) return 0;
+    RAWINPUTDEVICELIST* list = (RAWINPUTDEVICELIST*)malloc(n * sizeof(RAWINPUTDEVICELIST));
+    if (!list) return 0;
+    int found = 0;
+    if (GetRawInputDeviceList(list, &n, sizeof(RAWINPUTDEVICELIST)) != (UINT)-1) {
+        for (UINT i = 0; i < n && !found; i++) {
+            if (list[i].dwType != RIM_TYPEHID) continue;
+            RID_DEVICE_INFO info; info.cbSize = sizeof info; UINT isz = sizeof info;
+            if (GetRawInputDeviceInfoA(list[i].hDevice, RIDI_DEVICEINFO, &info, &isz) == (UINT)-1) continue;
+            DWORD vidpid = MAKELONG((WORD)info.hid.dwVendorId, (WORD)info.hid.dwProductId);
+            if (vidpid != prod->Data1) continue;
+            char name[260]; UINT nsz = sizeof name;
+            if (GetRawInputDeviceInfoA(list[i].hDevice, RIDI_DEVICENAME, name, &nsz) != (UINT)-1 && strstr(name, "IG_"))
+                found = 1;
+        }
+    }
+    free(list);
+    return found;
+}
+
+/* Plage symétrique -32768..+32767 sur tous les axes DirectInput (sinon Windows les laisse en 0..65535 : repos = +32767). */
+static BOOL CALLBACK di_axis_range_cb(const DIDEVICEOBJECTINSTANCEA* obj, void* ref) {
+    IDirectInputDevice8* dev = (IDirectInputDevice8*)ref;
+    DIPROPRANGE r;
+    r.diph.dwSize = sizeof r; r.diph.dwHeaderSize = sizeof r.diph;
+    r.diph.dwHow = DIPH_BYID; r.diph.dwObj = obj->dwType;
+    r.lMin = -32768; r.lMax = 32767;
+    IDirectInputDevice8_SetProperty(dev, DIPROP_RANGE, &r.diph);
+    return DIENUM_CONTINUE;
+}
+
+/* Callback d'enumeration DirectInput : remplit une liste statique de peripheriques non-XInput. */
 static IDirectInputDevice8* di_devs[4]; static char di_names[4][80]; static int di_n;
-static int di_enum_cb(void* inst, void* ref) {
+static BOOL CALLBACK di_enum_cb(const DIDEVICEINSTANCEA* di, void* ref) {
     (void)ref;
-    DIDEVICEINSTANCEA* di = (DIDEVICEINSTANCEA*)inst;
     if (di_n >= 4) return DIENUM_STOP;
+    if (di_is_xinput(&di->guidProduct)) return DIENUM_CONTINUE;
     IDirectInputDevice8* dev = NULL;
     if (IDirectInput8_CreateDevice(g_di, &di->guidInstance, &dev, NULL) != DI_OK || !dev) return DIENUM_CONTINUE;
     IDirectInputDevice8_SetDataFormat(dev, &c_dfDIJoystick);
     IDirectInputDevice8_SetCooperativeLevel(dev, NULL, DISCL_NONEXCLUSIVE | DISCL_BACKGROUND);
+    IDirectInputDevice8_EnumObjects(dev, di_axis_range_cb, dev, DIDFT_AXIS);
     IDirectInputDevice8_Acquire(dev);
     di_devs[di_n] = dev;
     strncpy(di_names[di_n], di->tszProductName, sizeof di_names[di_n] - 1); di_names[di_n][sizeof di_names[di_n] - 1] = 0;
@@ -337,9 +422,9 @@ static int di_enum_cb(void* inst, void* ref) {
     return DIENUM_CONTINUE;
 }
 
-static int di_get(int idx, IDirectInputDevice8** dev, DIJOYSTATE* st, char* name, int namesz) {
-    if (idx >= di_n) return 0;
-    IDirectInputDevice8* d = di_devs[idx];
+static int di_get(int di_idx, IDirectInputDevice8** dev, DIJOYSTATE* st, char* name, int namesz) {
+    if (di_idx < 0 || di_idx >= di_n) return 0;
+    IDirectInputDevice8* d = di_devs[di_idx];
     HRESULT hr = IDirectInputDevice8_Poll(d);
     if (hr == DIERR_NOTACQUIRED || hr == DIERR_INPUTLOST) IDirectInputDevice8_Acquire(d);
     hr = IDirectInputDevice8_GetDeviceState(d, sizeof(DIJOYSTATE), st);
@@ -349,7 +434,7 @@ static int di_get(int idx, IDirectInputDevice8** dev, DIJOYSTATE* st, char* name
     }
     if (hr != DI_OK) return 0;
     *dev = d;
-    strncpy(name, di_names[idx], namesz - 1); name[namesz - 1] = 0;
+    strncpy(name, di_names[di_idx], namesz - 1); name[namesz - 1] = 0;
     return 1;
 }
 
@@ -359,13 +444,13 @@ static void di_init(void) {
     HMODULE m = LoadLibraryA("dinput8.dll");
     if (!m) return;
     HRESULT (WINAPI* dic)(HINSTANCE, DWORD, REFIID, LPVOID*, LPUNKNOWN) =
-        (HRESULT (WINAPI*)(HINSTANCE, DWORD, REFIID, LPVOID*, LPUNKNOWN))GetProcAddress(m, "DirectInput8Create");
+        (HRESULT (WINAPI*)(HINSTANCE, DWORD, REFIID, LPVOID*, LPUNKNOWN))(void*)GetProcAddress(m, "DirectInput8Create");
     if (!dic) return;
     if (dic(GetModuleHandleA(NULL), DIRECTINPUT_VERSION, &IID_IDirectInput8, (void**)&g_di, NULL) != DI_OK || !g_di) return;
-    IDirectInput8_EnumDevices(g_di, DI8DEVCLASS_GAMECTRL, (LPDIENUMDEVICESCALLBACKA)di_enum_cb, NULL, DIEDFL_ATTACHEDONLY);
+    IDirectInput8_EnumDevices(g_di, DI8DEVCLASS_GAMECTRL, di_enum_cb, NULL, DIEDFL_ATTACHEDONLY);
 }
 
-/* Sonde la manette idx (0..3) : XInput d'abord, sinon DirectInput. */
+/* Sonde la manette idx (0..3) : XInput d'abord, puis périphériques DirectInput sur les canaux libres. */
 static int gamepad_state(int idx, Pad* out) {
     if (idx < 0 || idx > 3) return 0;
     {   /* PBR_FAKEPADS=n : n manettes neutres simulees (essais des canaux 1 a 3 sans materiel) */
@@ -383,11 +468,11 @@ static int gamepad_state(int idx, Pad* out) {
         xinput_tried = 1;
         HMODULE m = LoadLibraryA("xinput1_4.dll"); if (!m) m = LoadLibraryA("xinput9_1_0.dll");
         if (m) {
-            p_xinput_get = (DWORD (WINAPI*)(DWORD, XState*))GetProcAddress(m, "XInputGetState");
+            p_xinput_get = (DWORD (WINAPI*)(DWORD, XState*))(void*)GetProcAddress(m, "XInputGetState");
         }
     }
     DWORD now = GetTickCount();
-    if (pads[idx].present || (int)(now - pad_absent_retry[idx]) > 900) {
+    if (pads[idx].present || (DWORD)(now - pad_absent_retry[idx]) > 900u) {
         pad_absent_retry[idx] = now;
         if (p_xinput_get) {
             XState st;
@@ -398,17 +483,18 @@ static int gamepad_state(int idx, Pad* out) {
             }
         }
         di_init();
+        /* Compte combien de canaux antérieurs sont pris par XInput pour associer les périphériques DI aux canaux restants. */
+        int di_slot = 0;
+        for (int j = 0; j < idx; j++) if (!(pads[j].present && !pads[j].is_di)) di_slot++;
         IDirectInputDevice8* dev; DIJOYSTATE st; char nm[80];
-        if (di_get(idx, &dev, &st, nm, sizeof nm)) {
+        if (di_get(di_slot, &dev, &st, nm, sizeof nm)) {
             pads[idx].present = 1; pads[idx].is_di = 1; pads[idx].dev = dev; pads[idx].di = st;
             strncpy(pads[idx].name, nm, sizeof pads[idx].name - 1); pads[idx].name[sizeof pads[idx].name - 1] = 0;
             *out = pads[idx]; return 1;
         }
         pads[idx].present = 0; pads[idx].name[0] = 0;
     }
-    *out = pads[idx];
-    return pads[idx].present ? (pads[idx].is_di ? (di_get(idx, &pads[idx].dev, &pads[idx].di, pads[idx].name, sizeof pads[idx].name), *out = pads[idx], 1)
-                                                  : (*out = pads[idx], 1)) : 0;
+    return 0;
 }
 
 /* Liste les manettes vues (--padlist) : XInput puis DirectInput. */
@@ -417,27 +503,29 @@ void input_padlist(void) {
         xinput_tried = 1;
         HMODULE m = LoadLibraryA("xinput1_4.dll"); if (!m) m = LoadLibraryA("xinput9_1_0.dll");
         if (m) {
-            p_xinput_get = (DWORD (WINAPI*)(DWORD, XState*))GetProcAddress(m, "XInputGetState");
+            p_xinput_get = (DWORD (WINAPI*)(DWORD, XState*))(void*)GetProcAddress(m, "XInputGetState");
         }
     }
     printf("Manettes detectees :\n");
-    int any = 0;
+    int any = 0, used[4] = {0};
     for (int i = 0; i < 4; i++) {
         if (p_xinput_get) {
             XState st;
-            if (p_xinput_get((DWORD)i, &st) == 0) { printf("  pad%d : XInput #%d (boutons %04X)\n", i, i + 1, st.gp.buttons); any = 1; }
+            if (p_xinput_get((DWORD)i, &st) == 0) { printf("  pad%d : XInput #%d (boutons %04X)\n", i, i + 1, st.gp.buttons); used[i] = 1; any = 1; }
         }
     }
     di_init();
-    for (int i = 0; i < di_n; i++) {
+    int d = 0;
+    for (int i = 0; i < 4 && d < di_n; i++) {
+        if (used[i]) continue;
         DIDEVCAPS caps; caps.dwSize = sizeof caps;
-        IDirectInputDevice8_GetCapabilities(di_devs[i], &caps);
-        printf("  pad%d : DirectInput \"%s\" (%lu boutons, %lu axes, %lu POV)\n", i, di_names[i],
+        IDirectInputDevice8_GetCapabilities(di_devs[d], &caps);
+        printf("  pad%d : DirectInput \"%s\" (%lu boutons, %lu axes, %lu POV)\n", i, di_names[d],
                (unsigned long)caps.dwButtons, (unsigned long)caps.dwAxes, (unsigned long)caps.dwPOVs);
-        any = 1;
+        d++; any = 1;
     }
     if (!any) printf("  aucune manette branchee (clavier + souris restent utilisables : canal 0)\n");
-    printf("Mapping : pbr-padmap.cfg (actions A B ONE TWO PLUS MINUS HOME UP DOWN LEFT RIGHT <- btnN povN axisN+/- lt rt)\n");
+    printf("Mapping : pbr-padmap.cfg (actions A B ONE TWO PLUS MINUS HOME UP DOWN LEFT RIGHT <- btnN, povN, axisN+/-, lt, rt)\n");
     fflush(stdout);
 }
 
@@ -487,9 +575,17 @@ int input_pad0_raw(unsigned short* buttons) {
     Pad g; if (!gamepad_state(0, &g)) return 0;
     uint32_t m = pad_buttons(0, &g);
     unsigned short pb = 0;
-    if (m & B_UP) pb |= 0x1; if (m & B_DOWN) pb |= 0x2; if (m & B_LEFT) pb |= 0x4; if (m & B_RIGHT) pb |= 0x8;
-    if (m & B_PLUS) pb |= 0x10; if (m & B_MINUS) pb |= 0x20; if (m & B_HOME) pb |= 0x400;
-    if (m & B_A) pb |= 0x1000; if (m & B_B) pb |= 0x2000; if (m & B_ONE) pb |= 0x4000; if (m & B_TWO) pb |= 0x8000;
+    if (m & B_UP) pb |= 0x1;
+    if (m & B_DOWN) pb |= 0x2;
+    if (m & B_LEFT) pb |= 0x4;
+    if (m & B_RIGHT) pb |= 0x8;
+    if (m & B_PLUS) pb |= 0x10;
+    if (m & B_MINUS) pb |= 0x20;
+    if (m & B_HOME) pb |= 0x400;
+    if (m & B_A) pb |= 0x1000;
+    if (m & B_B) pb |= 0x2000;
+    if (m & B_ONE) pb |= 0x4000;
+    if (m & B_TWO) pb |= 0x8000;
     *buttons = pb; return 1;
 }
 
@@ -532,11 +628,15 @@ HLE(KPADRead) {
             if (chan == 0 && on && (px != last_mx || py != last_my)) { gp_pointer_on[0] = 0; last_mx = px; last_my = py; }
             if (have_pad) {
                 float sx, sy; pad_stick_r(&pad0, &sx, &sy);
-                if (sx > -0.2f && sx < 0.2f) sx = 0; if (sy > -0.2f && sy < 0.2f) sy = 0;
+                if (sx > -0.2f && sx < 0.2f) sx = 0;
+                if (sy > -0.2f && sy < 0.2f) sy = 0;
                 if (sx != 0 || sy != 0) {
                     if (!gp_pointer_on[chan]) { gp_pointer_on[chan] = 1; if (on) { gp_px[chan] = px; gp_py[chan] = py; } }
                     gp_px[chan] += sx * 0.03f; gp_py[chan] += sy * 0.03f;
-                    if (gp_px[chan] < -1) gp_px[chan] = -1; if (gp_px[chan] > 1) gp_px[chan] = 1; if (gp_py[chan] < -1) gp_py[chan] = -1; if (gp_py[chan] > 1) gp_py[chan] = 1;
+                    if (gp_px[chan] < -1) gp_px[chan] = -1;
+                    if (gp_px[chan] > 1) gp_px[chan] = 1;
+                    if (gp_py[chan] < -1) gp_py[chan] = -1;
+                    if (gp_py[chan] > 1) gp_py[chan] = 1;
                 }
             }
             if (gp_pointer_on[chan]) { px = gp_px[chan]; py = gp_py[chan]; on = 1; }

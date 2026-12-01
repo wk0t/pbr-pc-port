@@ -49,16 +49,31 @@ class Tests(unittest.TestCase):
             eff = core.padmap_effective(core.load_padmap())
             self.assertEqual(eff[0]["A"], ["btn12", "rt"])   # défaut XInput
             self.assertEqual(eff[3]["UP"], ["pov0"])
-            core.save_padmap({0: {"A": ["btn2"], "UP": ["axis1-", "pov0"]}, 2: {"PLUS": ["btn4"]}})
+            core.save_padmap({0: {"A": ["btn2", "rt"], "UP": ["axis1-", "pov0"], "DOWN": ["axis1+", "pov4"]}, 2: {"PLUS": ["btn4"]}})
             pm = core.load_padmap()
-            self.assertEqual(pm[0]["A"], ["btn2"])
+            self.assertEqual(pm[0]["A"], ["btn2", "rt"])
             self.assertEqual(pm[0]["UP"], ["axis1-", "pov0"])
+            self.assertEqual(pm[0]["DOWN"], ["axis1+", "pov4"])   # axis1+ ne doit jamais être coupé sur « + »
             self.assertEqual(pm[2]["PLUS"], ["btn4"])
             eff = core.padmap_effective(pm)
             self.assertEqual(eff[0]["B"], ["btn13", "lt"])    # action non définie = défaut
-            txt = open(path, encoding="utf8").read()
-            self.assertIn("pad0.A = btn2", txt)
-            self.assertIn("pad0.UP = axis1-+pov0", txt)
+            with open(path, encoding="utf8") as f:
+                txt = f.read()
+            self.assertIn("pad0.A = btn2, rt", txt)
+            self.assertIn("pad0.DOWN = axis1+, pov4", txt)
+            # Compatibilité ascendante : ancien séparateur « + » (btn12+rt, axis1++pov4)
+            with open(path, "w", encoding="utf8") as f:
+                f.write("pad0.A = btn12+rt\npad0.DOWN = axis1++pov4\n")
+            pm2 = core.load_padmap()
+            self.assertEqual(pm2[0]["A"], ["btn12", "rt"])
+            self.assertEqual(pm2[0]["DOWN"], ["axis1+", "pov4"])
+
+    def test_extra_args_windows_paths(self):
+        with mock.patch.object(core, "find_exe", return_value="pbr.exe"):
+            cmd, _ = core.build_command(dict(core.DEFAULT_CONFIG, extra_args=r'--nand "C:\Jeux\ma save" --uncapped'))
+        self.assertIn("--nand", cmd)
+        self.assertIn(r"C:\Jeux\ma save", cmd)
+        self.assertIn("--uncapped", cmd)
 
     def test_console_settings_roundtrip(self):
         path = os.path.join(self.t, "pbr-settings.cfg")
@@ -67,7 +82,8 @@ class Tests(unittest.TestCase):
             self.assertEqual((st["language"], st["soundmode"], st["clock"]), (3, 1, 0))   # français, stéréo, horloge du PC
             st.update(language=1, soundmode=2, clock=202611271830)
             core.save_settings(st)
-            self.assertIn("clock=202611271830", open(path).read())
+            with open(path, encoding="utf8") as f:
+                self.assertIn("clock=202611271830", f.read())
             st2 = core.load_settings()
             self.assertEqual((st2["language"], st2["soundmode"], st2["clock"]), (1, 2, 202611271830))
 
@@ -76,15 +92,20 @@ class Tests(unittest.TestCase):
         self.assertEqual(core.backup_save(nand, os.path.join(self.t, "bk")), "")      # rien à copier
         dol = os.path.join(self.t, "dolphin", "0001000052504250")
         os.makedirs(os.path.join(dol, "GeniusPbr"))
-        open(os.path.join(dol, "GeniusPbr", "PbrSaveData"), "wb").write(b"SAVE1")
-        open(os.path.join(dol, "banner.bin"), "wb").write(b"BANNER")
+        with open(os.path.join(dol, "GeniusPbr", "PbrSaveData"), "wb") as f:
+            f.write(b"SAVE1")
+        with open(os.path.join(dol, "banner.bin"), "wb") as f:
+            f.write(b"BANNER")
         with mock.patch.object(core, "SAVE_BACKUPS", os.path.join(self.t, "bk")):
             core.import_dolphin_save(dol, nand)
-            self.assertEqual(open(os.path.join(nand, "GeniusPbr", "PbrSaveData"), "rb").read(), b"SAVE1")
+            with open(os.path.join(nand, "GeniusPbr", "PbrSaveData"), "rb") as f:
+                self.assertEqual(f.read(), b"SAVE1")
             z = core.backup_save(nand)
-            open(os.path.join(nand, "GeniusPbr", "PbrSaveData"), "wb").write(b"SAVE2")
+            with open(os.path.join(nand, "GeniusPbr", "PbrSaveData"), "wb") as f:
+                f.write(b"SAVE2")
             core.restore_save(z, nand)
-            self.assertEqual(open(os.path.join(nand, "GeniusPbr", "PbrSaveData"), "rb").read(), b"SAVE1")
+            with open(os.path.join(nand, "GeniusPbr", "PbrSaveData"), "rb") as f:
+                self.assertEqual(f.read(), b"SAVE1")
             self.assertGreaterEqual(len(os.listdir(os.path.join(self.t, "bk"))), 2)   # copie automatique avant chaque remplacement
         with self.assertRaises(core.PrepareError):
             core.import_dolphin_save(self.t, os.path.join(self.t, "n2"))
@@ -93,7 +114,8 @@ class Tests(unittest.TestCase):
         """Après une mise à jour du portage, --prepare recompile (moteur changé) ou régénère puis recompile (recompilateur changé)."""
         bd = os.path.join(self.t, "build", "recomp")
         os.makedirs(os.path.join(bd, "gen"))
-        open(os.path.join(bd, "gen", "sources.txt"), "w").write("x")
+        with open(os.path.join(bd, "gen", "sources.txt"), "w", encoding="utf8") as f:
+            f.write("x")
         calls = []
         stamps = {"cur": ("g1", "r1")}
         patches = [mock.patch.object(core, "BUILD_DIR", bd), mock.patch.object(core, "BUILD_STAMP", os.path.join(bd, "build-stamp.txt")),
@@ -271,6 +293,18 @@ class Tests(unittest.TestCase):
             core._run_module("fake", [], lambda m: print(m, file=sys.__stdout__))
         self.assertIs(sys.stdout, real)
         self.assertIn("ligne", "".join(out))
+
+    def test_build_command_net_and_ds_save(self):
+        cfg = dict(core.DEFAULT_CONFIG, net_enable=True, net_port=28000, net_peer="192.168.1.50:28000", ds_save=r"C:\Mes Sauvegardes\diamant.sav")
+        with mock.patch.object(core, "find_exe", return_value="pbr.exe"), mock.patch.object(core, "game_dir", return_value="g"):
+            cmd, _ = core.build_command(cfg)
+        self.assertIn("--net", cmd)
+        self.assertIn("--net-port", cmd)
+        self.assertIn("28000", cmd)
+        self.assertIn("--net-peer", cmd)
+        self.assertIn("192.168.1.50:28000", cmd)
+        self.assertIn("--ds-save", cmd)
+        self.assertIn(r"C:\Mes Sauvegardes\diamant.sav", cmd)
 
 
 if __name__ == "__main__":

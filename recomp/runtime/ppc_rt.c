@@ -33,6 +33,8 @@ ppc_fn ppc_lookup(uint32_t addr) {
     return (addr & 3) == 0 && idx < PPC_TEXT_WORDS ? ppc_table[idx] : NULL;
 }
 
+void hle_log_flush(void);
+
 void ppc_call_addr(ppc_ctx* c, uint32_t addr) {
     ppc_fn fn = ppc_lookup(addr);
     if (!fn) { fprintf(stderr, "ppc: appel vers une adresse sans fonction recompilee : 0x%08X (lr=0x%08X)\n", addr, c->lr); fflush(stderr);
@@ -41,6 +43,7 @@ void ppc_call_addr(ppc_ctx* c, uint32_t addr) {
 #ifdef PPC_TRACE
         { extern void ppc_trace_dump(void); ppc_trace_dump(); }
 #endif
+        hle_log_flush();
         abort(); }
     fn(c);
 }

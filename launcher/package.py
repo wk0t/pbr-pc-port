@@ -1,4 +1,4 @@
-"""Construit PBR-Launcher.exe (lanceur autonome, sans Python requis) et le dossier runtime\ à côté.
+"""Construit PBR-Launcher.exe (lanceur autonome, sans Python requis) et le dossier runtime\\ à côté.
 
 L'exe est un programme Win32 natif compilé avec MinGW (launcher_main.c) qui embarque CPython :
 il charge runtime\\python313.dll et exécute launcher\\pbr_launcher.pyw. Pas de PyInstaller : ses exe

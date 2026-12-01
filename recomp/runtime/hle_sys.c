@@ -77,9 +77,10 @@ HLE(OSPanic) {
     char file[260]; size_t i = 0; uint32_t f = ARG(0); while (f && i < 259 && rd8(f + (uint32_t)i)) { file[i] = (char)rd8(f + (uint32_t)i); i++; } file[i] = 0;
     hle_log("[OSPanic] %s:%u : %s\n", file, ARG(1), buf);
     hle_log("          lr=%08X r1=%08X\n", c->lr, c->r[1]);
+    hle_log_flush();
     abort();
 }
-HLE(OSFatal) { hle_log("[OSFatal] message fatal du jeu (lr=%08X)\n", c->lr); abort(); }
+HLE(OSFatal) { hle_log("[OSFatal] message fatal du jeu (lr=%08X)\n", c->lr); hle_log_flush(); abort(); }
 
 /* ------------------------------------------------------------------ VI */
 
@@ -96,76 +97,29 @@ extern int g_paused;
  * une image de retard, le retrace n'est plus reprogrammé toutes les 500 µs (attente active du planificateur, qui ralentissait le fil GP sur
  * un cœur partagé) : le fil GP le relance dès qu'il termine une image (vi_gp_frame_done), avec un repli à 4 ms. */
 static volatile LONG rt_gen, rt_armed;
-/* Crochet d'entrée de FieldBattleDTO_New (0x803DA174, hle.txt) : PBR_FORCE_BT=val réécrit le type de
- * combat (r3 -> DTO[0]) AVANT la construction du BattleSystem, pour exercer le setup complet 2v2.
- * Inactif par défaut. */
-int force_dto_bt(ppc_ctx* c) {
-    static int bt = -1;
-    if (bt < 0) { const char* e = getenv("PBR_FORCE_BT"); bt = e ? atoi(e) : 0; }
-    if (bt) { static int n; if (n++ < 4) hle_log("[force_bt] DTO_New r3=%08X r4=%08X -> %d\n", c->r[3], c->r[4], bt); c->r[4] = (uint32_t)bt; }
-    return 0;   /* laisser le corps s'exécuter */
-}
-/* Crochet d'entrée du constructeur du BattleSystem (fn_803AB534, hle.txt) : ApplicationManager_Args
- * renvoie le global 0x80630018 (le DTO courant) ; DTO[0] = battleType, lu au case 3 pour créer les
- * battlers. Le réécrire ici force le type AVANT le dimensionnement (setup 2v2 complet). */
-static int g_force_bt_ctor_logged;
-int force_battle_sys_type(ppc_ctx* c) {
-    static int bt = -1;
-    if (bt < 0) { const char* e = getenv("PBR_FORCE_BT"); bt = e ? atoi(e) : 0; }
-    if (bt) {
-        /* Le DTO du combat se lit via le global lbl_806405F4 (struct Unk806405F4 : +0 battleType, +4 dto),
-         * PAS via 0x80630018. fn_803D9D1C copie sUnk806405F4->battleType dans dto->battleType (DSbridge.cpp:461)
-         * AVANT d'appeler ce crochet : on réécrit les deux ici, avant que BattleSys_New (inliné dans le corps)
-         * ne dimensionne les battlers depuis dto->battleType. Ce crochet tourne à chaque frame de combat :
-         * journalisation unique (un log par frame noierait le journal). */
-        uint32_t s = rd32(0x806405F4u);
-        if (s >= 0x80000000u && s < 0x94000000u) {
-            uint32_t dto = rd32(s + 4);
-            if (!g_force_bt_ctor_logged) {
-                g_force_bt_ctor_logged = 1;
-                hle_log("[force_bt] ctor struct=%08X battleType=%u dto=%08X dtoType=%u -> %d\n",
-                        s, rd32(s), dto, dto >= 0x80000000u && dto < 0x94000000u ? rd32(dto) : 0, bt);
-            }
-            wr32(s, (uint32_t)bt);
-            if (dto >= 0x80000000u && dto < 0x94000000u) wr32(dto, (uint32_t)bt);
-        }
-    }
-    return 0;
-}
 static void retrace_tick(void* arg);
 static void rt_post(uint64_t when) { LONG g = InterlockedIncrement(&rt_gen); sched_post(when, retrace_tick, (void*)(intptr_t)g); }
 void vi_gp_frame_done(void) { if (rt_armed && InterlockedExchange(&rt_armed, 0)) rt_post(host_now_us()); }   /* fil GP */
 static void retrace_tick(void* arg) {
     if ((LONG)(intptr_t)arg != rt_gen) return;   /* caduc */
     extern volatile int g_bg_paused;
-    if (g_paused || g_bg_paused) { gp_present(); rt_post(host_now_us() + 16667); vi_due = host_now_us(); return; }   /* menu en jeu : pas de retrace pour le jeu, l'image figée reste affichée */
+    extern int g_det;
+    extern int platform_vsync_locked(void);
+    extern void platform_vsync_unlock(void);
+    if (g_paused || g_bg_paused) { platform_vsync_unlock(); gp_present(); rt_post(host_now_us() + 16667); vi_due = host_now_us(); return; }   /* menu en jeu : pas de retrace pour le jeu, l'image figée reste affichée */
     if (gp_behind()) {   /* le GP a une image de retard : le retrace attend (le jeu ralentit au rythme du GPU) */
-        g_vi_behind_n++;
+        if (!platform_vsync_locked()) g_vi_behind_n++;
         if (PBR_ENVF("PBR_OLDBEHIND")) { rt_post(host_now_us() + 500); return; }   /* ancien comportement (comparaison) */
-        rt_post(host_now_us() + 4000);                                       /* repli */
+        rt_post(host_now_us() + (platform_vsync_locked() ? 25000 : 4000));         /* repli */
         InterlockedExchange(&rt_armed, 1);
         if (!gp_behind() && InterlockedExchange(&rt_armed, 0)) rt_post(host_now_us());   /* image terminée entre-temps */
         return;
-    }   /* le GP a plus de 2 images de retard : le retrace attend (le jeu ralentit au rythme du GPU) */
+    }
     vi_retraces++;
     /* Horloges du bus et du CPU : le jeu les remet à zéro peu après OSInit. Rétablies, elles rendent réel le temps calculé par le jeu
      * (conversions ticks -> ms) et le démarrage devient ~80 s plus long avec un écran noir (comportement à étudier) ; on garde donc
      * le comportement validé (valeurs à zéro) par défaut. PBR_BUSFIX=1 les rétablit à chaque retrace (essais). */
     if (PBR_ENVF("PBR_BUSFIX")) { if (rd32(0x800000F8u) != 243000000u) wr32(0x800000F8u, 243000000u); if (rd32(0x800000FCu) != 729000000u) wr32(0x800000FCu, 729000000u); }
-    {   /* PBR_FORCE_BT=val : crochet de TEST (inactif par défaut) — force battleSys->battleType (champ 0x2C du
-         * BattleSystem pointé par le global lbl_806405C0) à chaque retrace, pour exercer le rendu/logique des
-         * combats doubles (val=3 = BATTLE_TYPE_TRAINER_DOUBLES) sans carte double débloquée dans la sauvegarde. */
-        static int bt = -1;
-        if (bt < 0) { const char* e = getenv("PBR_FORCE_BT"); bt = e ? atoi(e) : 0; }
-        if (bt) {
-            uint32_t bs = rd32(0x806405C0u);
-            if (bs >= 0x80000000u && bs < 0x94000000u && rd32(bs + 0x23C0u) != 0)   /* battleInitialized */
-                wr32(bs + 0x2C, (uint32_t)bt);
-            /* Ne PAS forcer le compteur de battlers (0x44) après init : le tableau n'a que 2 entrées
-             * en solo, forcer 4 plante la logique (gel observé, run bt7). Le setup 2v2 complet exige
-             * de patcher le DTO AVANT le constructeur (voir force_battle_sys_type / force_dto_bt). */
-        }
-    }
     if (vi_retraces <= 4) hle_log("[vi] retrace %u pre=%08X post=%08X fb=%08X\n", vi_retraces, vi_pre_cb, vi_post_cb, vi_next_fb);
     irq_call(vi_pre_cb, vi_retraces, 0, 0);
     gp_present();
@@ -185,11 +139,24 @@ static void retrace_tick(void* arg) {
             g_sched_idle_tsc = g_spin_tsc = 0; g_vi_behind_n = g_drawdone_n = 0;
         }
     }
-    vi_due += 16667;
-    if (g_uncapped) vi_due = host_now_us();   /* --uncapped : pas de limiteur a 60 Hz (le jeu avance aussi vite que la machine le permet) */
     uint64_t now = host_now_us();
-    if (vi_due + 100000 < now) vi_due = now;  /* rattrapage borné */
-    rt_post(vi_due);
+    if (!g_det && !g_uncapped && gp_active() && platform_vsync_locked()) {
+        /* Cadence verrouillée sur VSync (écran ~60 Hz) : garde 1 image en pipeline CPU/GPU,
+         * réveil exact au retour de SwapBuffers (vi_gp_frame_done) sans dérive entre l'horloge hôte et le VBlank. */
+        vi_due = now + 16667;
+        if (gp_in_flight() >= 2) {
+            rt_post(now + 25000);   /* filet de sécurité si aucun échange n'a lieu */
+            InterlockedExchange(&rt_armed, 1);
+            if (gp_in_flight() < 2 && InterlockedExchange(&rt_armed, 0)) rt_post(host_now_us());
+        } else {
+            rt_post(now + 12000);   /* verrouille le pipeline à 1 image d'avance sur le VBlank suivant */
+        }
+    } else {
+        vi_due += 16667;
+        if (g_uncapped) vi_due = now;   /* --uncapped : pas de limiteur a 60 Hz (le jeu avance aussi vite que la machine le permet) */
+        if (vi_due + 100000 < now) vi_due = now;  /* rattrapage borné */
+        rt_post(vi_due);
+    }
 }
 
 HLE(VIInit) {
