@@ -18,19 +18,62 @@
 #define EFB_W 640
 #define EFB_H 528
 /* Résolution interne : l'EFB et l'XFB sont alloués à g_scale fois la taille native (les coordonnées GX restent natives). Anisotrope/mipmaps : g_aniso. */
-static int g_scale = 1, g_aniso = 0;
+static int g_scale = 1, g_aniso = 0, g_msaa = 0, g_msaa_real = 0;
 #define SW (EFB_W * g_scale)
 #define SH (EFB_H * g_scale)
 void gxr_set_quality(int scale, int aniso) { g_scale = scale < 1 ? 1 : scale > 8 ? 8 : scale; g_aniso = aniso < 0 ? 0 : aniso > 16 ? 16 : aniso; }
+void gxr_set_msaa(int samples) { g_msaa = (samples == 2 || samples == 4 || samples == 8) ? samples : 0; }
 
 static GLuint efb_fbo, efb_tex, efb_depth, xfb_fbo, xfb_tex, vao, vbo, white_tex;
+static GLuint efb_ms_fbo, efb_ms_col, efb_ms_dep;
+static GLuint xfb_prev_fbo, xfb_prev_tex, xfb_interp_fbo, xfb_interp_tex;
+static int xfb_have_prev;
+static uint64_t xfb_last_us, xfb_dt_us = 16667;
+static float g_last_draw_ms;
+static uint32_t gl_epoch;               /* incrémenté à chaque opération GL hors dessin (copie, effacement, relecture, présentation) : invalide le cache d'état */
+static GLuint draw_efb_fbo(void) { return g_msaa_real > 1 ? efb_ms_fbo : efb_fbo; }
+static void msaa_rebuild(void) {
+    if (efb_ms_fbo) { glDeleteFramebuffers(1, &efb_ms_fbo); efb_ms_fbo = 0; }
+    if (efb_ms_col) { glDeleteRenderbuffers(1, &efb_ms_col); efb_ms_col = 0; }
+    if (efb_ms_dep) { glDeleteRenderbuffers(1, &efb_ms_dep); efb_ms_dep = 0; }
+    g_msaa_real = 0;
+    if (g_msaa <= 1) return;
+    GLint maxs = 0; glGetIntegerv(GL_MAX_SAMPLES, &maxs);
+    int s = g_msaa > maxs ? maxs : g_msaa;
+    if (s <= 1) return;
+    glGenFramebuffers(1, &efb_ms_fbo); glBindFramebuffer(GL_FRAMEBUFFER, efb_ms_fbo);
+    glGenRenderbuffers(1, &efb_ms_col); glBindRenderbuffer(GL_RENDERBUFFER, efb_ms_col);
+    glRenderbufferStorageMultisample(GL_RENDERBUFFER, s, GL_RGBA8, SW, SH);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, efb_ms_col);
+    glGenRenderbuffers(1, &efb_ms_dep); glBindRenderbuffer(GL_RENDERBUFFER, efb_ms_dep);
+    glRenderbufferStorageMultisample(GL_RENDERBUFFER, s, GL_DEPTH24_STENCIL8, SW, SH);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, efb_ms_dep);
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) {
+        g_msaa_real = s;
+        glClearColor(0, 0, 0, 1); glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        hle_log("[gx] MSAA materiel %dx actif (EFB %dx%d)\n", s, SW, SH);
+    } else {
+        hle_log("[gx] MSAA %dx refuse par le pilote : desactive\n", s);
+        glDeleteFramebuffers(1, &efb_ms_fbo); efb_ms_fbo = 0;
+        glDeleteRenderbuffers(1, &efb_ms_col); efb_ms_col = 0;
+        glDeleteRenderbuffers(1, &efb_ms_dep); efb_ms_dep = 0;
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, draw_efb_fbo());
+}
+static void msaa_resolve(void) {
+    if (g_msaa_real <= 1) return;
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, efb_ms_fbo);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, efb_fbo);
+    glDisable(GL_SCISSOR_TEST);
+    glBlitFramebuffer(0, 0, SW, SH, 0, 0, SW, SH, GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT, GL_NEAREST);
+    gl_epoch++;
+}
 static int frame_ready, xfb_w = 640, xfb_h = 528, gl_ok;
 static uint64_t frame_no;
 /* Tampon de vérification des textures : avance à chaque image ET à chaque invalidation du cache de textures (BP 0x66, GXInvalidateTexAll).
  * Le jeu réécrit l'atlas de glyphes en cours d'image puis invalide : sans cela, la texture vérifiée plus tôt dans l'image restait
  * périmée (texte brouillé, « Smtz- » pour « Sauvegarde »). */
 static uint64_t tex_stamp = 1, tex_invals;
-static uint32_t gl_epoch;               /* incrémenté à chaque opération GL hors dessin (copie, effacement, relecture, présentation) : invalide le cache d'état */
 static void batch_flush(void);          /* dessins fusionnés en attente : à vider avant toute opération GL qui change l'état ou lit l'EFB */
 static void gl_sync(void) { batch_flush(); gl_epoch++; }
 static unsigned long long state_skips;
@@ -1388,7 +1431,7 @@ static const GLenum bdst[8] = { GL_ZERO, GL_ONE, GL_SRC_COLOR, GL_ONE_MINUS_SRC_
 
 static void apply_state(Prog* pr, int nst) {
     (void)nst;
-    glBindFramebuffer(GL_FRAMEBUFFER, efb_fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, draw_efb_fbo());
     glViewport(0, 0, SW, SH);
     uint32_t gm = gx.bp[0x00], zm = gx.bp[0x40], bl = gx.bp[0x41];
     int cull = (int)((gm >> 14) & 3);
@@ -1548,6 +1591,7 @@ static double tsc_per_ms(void) {
 void gxr_perf_log(void) {
     { static int n; if (++n % 5 == 0) gxr_audit_log(); }
     double r = tsc_per_ms();
+    g_last_draw_ms = (float)(t_total_draw / (r * 60.0));
     hle_log("[perf] gxr_draw total %.0f ms (sommets %.0f ms, GL %.0f ms) depuis le dernier point ; etats reutilises %llu (cumul)\n", t_total_draw / r, t_build / r, t_gl / r, state_skips);
     hle_log("[perf] textures en cache : %d / %d, purges : %u ; programmes TEV : %d (compilation %.0f ms cumul)\n", tex_count, MAX_TEX, tex_purges, prog_count, prog_ms);
     hle_log("[perf] dessins : recus %llu, sans sommet %llu, sans triangle %llu, sans programme %llu, emis %llu (cumul)\n", dc_in, dc_zero, dc_notri, dc_noprog, dc_issued);
@@ -1815,7 +1859,7 @@ static void gxr_draw_impl(int prim, int vat, int count, const uint8_t* data) {
 static void clear_efb(void) {
     gl_sync();
     uint32_t ar = gx.bp[0x4F], gb = gx.bp[0x50], z = gx.bp[0x51], bl = gx.bp[0x41], zm = gx.bp[0x40];
-    glBindFramebuffer(GL_FRAMEBUFFER, efb_fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, draw_efb_fbo());
     glDisable(GL_SCISSOR_TEST);
     glColorMask((bl >> 3) & 1, (bl >> 3) & 1, (bl >> 3) & 1, (bl >> 4) & 1);
     glDepthMask((zm >> 4) & 1);
@@ -1902,8 +1946,35 @@ static void fmtconv(GLuint dst_fbo, int tw, int th, int rfmt, int inten) {
     glDrawArrays(GL_TRIANGLES, 0, 3);
 }
 
+static void ssao_apply(int pw, int ph);
+static void flow_update(void);
+static void ensure_xfb_aux(void) {
+    static int aw, ah;
+    if (!xfb_prev_tex) {
+        glGenTextures(1, &xfb_prev_tex); glGenFramebuffers(1, &xfb_prev_fbo);
+        glGenTextures(1, &xfb_interp_tex); glGenFramebuffers(1, &xfb_interp_fbo);
+    }
+    if (aw != SW || ah != SH) {
+        aw = SW; ah = SH;
+        glBindTexture(GL_TEXTURE_2D, xfb_prev_tex);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, SW, SH, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glBindFramebuffer(GL_FRAMEBUFFER, xfb_prev_fbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, xfb_prev_tex, 0);
+        glBindTexture(GL_TEXTURE_2D, xfb_interp_tex);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, SW, SH, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glBindFramebuffer(GL_FRAMEBUFFER, xfb_interp_fbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, xfb_interp_tex, 0);
+        xfb_have_prev = 0;
+    }
+}
+
 static void efb_copy(uint32_t val) {
     gl_sync();
+    msaa_resolve();
     uint32_t tl = gx.bp[0x49], wh = gx.bp[0x4A];
     int x = (int)(tl & 0x3FF), y = (int)((tl >> 10) & 0x3FF), w = (int)(wh & 0x3FF) + 1, h = (int)((wh >> 10) & 0x3FF) + 1;
     int to_xfb = (val >> 14) & 1, clear = (val >> 11) & 1, half = (val >> 9) & 1;
@@ -1942,10 +2013,39 @@ static void efb_copy(uint32_t val) {
                         gx.bp[0x41], gx.bp[0x40], gx.bp[0x4F], gx.bp[0x50], gx.bp[0x20], gx.bp[0x21], n ? sum / (3ull * n) : 0, dnow);
             }
         }
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, efb_fbo); glBindFramebuffer(GL_DRAW_FRAMEBUFFER, xfb_fbo);
-        glDisable(GL_SCISSOR_TEST);
-        glBlitFramebuffer(x * g_scale, (EFB_H - (y + h)) * g_scale, (x + w) * g_scale, (EFB_H - y) * g_scale, 0, 0, w * g_scale, h * g_scale, GL_COLOR_BUFFER_BIT, GL_NEAREST);
-        xfb_w = w; xfb_h = h; frame_ready = 1; frame_no++; tex_stamp++;
+        {
+            extern int g_det;
+            int need_aux = !g_det && (g_set.framegen > 0 || g_set.upscale == 5);
+            if (need_aux) {
+                ensure_xfb_aux();
+                if (frame_no > 0 && xfb_w == w && xfb_h == h) {
+                    glBindFramebuffer(GL_READ_FRAMEBUFFER, xfb_fbo);
+                    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, xfb_prev_fbo);
+                    glDisable(GL_SCISSOR_TEST);
+                    glBlitFramebuffer(0, 0, w * g_scale, h * g_scale, 0, 0, w * g_scale, h * g_scale, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+                    xfb_have_prev = 1;
+                } else {
+                    xfb_have_prev = 0;
+                }
+            } else {
+                xfb_have_prev = 0;
+            }
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, efb_fbo); glBindFramebuffer(GL_DRAW_FRAMEBUFFER, xfb_fbo);
+            glDisable(GL_SCISSOR_TEST);
+            glBlitFramebuffer(x * g_scale, (EFB_H - (y + h)) * g_scale, (x + w) * g_scale, (EFB_H - y) * g_scale, 0, 0, w * g_scale, h * g_scale, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+            xfb_w = w; xfb_h = h;
+            if (!g_det && g_set.ssao > 0) ssao_apply(w * g_scale, h * g_scale);
+            {
+                uint64_t now = host_now_us();
+                if (xfb_last_us && now > xfb_last_us) {
+                    uint64_t dt = now - xfb_last_us;
+                    if (dt >= 8000 && dt <= 40000) xfb_dt_us = (xfb_dt_us * 3 + dt) / 4;
+                }
+                xfb_last_us = now;
+            }
+            if (need_aux && xfb_have_prev) flow_update();
+            frame_ready = 1; frame_no++; tex_stamp++;
+        }
     } else {
         int tw = half ? w / 2 : w, th = half ? h / 2 : h; if (tw < 1) tw = 1; if (th < 1) th = 1;
         uint32_t addr = (gx.bp[0x4B] & 0xFFFFFF) << 5;
@@ -2062,10 +2162,15 @@ int gxr_screen_sig(uint8_t* sig) {
 int gxr_frame_ready(void) { return frame_ready; }
 
 /* ---- Réglages modifiables en direct (menu) : appliqués sur le fil qui présente, entre deux images. ---- */
-static volatile int pend_scale, pend_aniso, pend_flag;
+static volatile int pend_scale, pend_aniso, pend_flag, pend_msaa = -1;
 void gxr_request_quality(int scale, int aniso) { pend_scale = scale; pend_aniso = aniso; pend_flag = 1; }
+void gxr_request_msaa(int samples) { pend_msaa = (samples == 2 || samples == 4 || samples == 8) ? samples : 0; pend_flag = 1; }
 void gxr_force_redraw(void) { if (xfb_w > 0 && xfb_h > 0) frame_ready = 1; }   /* menu ouvert : l'image figée est redessinée */
 void gxr_invalidate_state(void) { gl_epoch++; }
+int gxr_can_interp(void) { return gl_ok && xfb_have_prev && xfb_w > 0 && xfb_h > 0 && xfb_prev_tex && xfb_interp_tex; }
+uint64_t gxr_last_xfb_us(void) { return xfb_last_us; }
+uint64_t gxr_xfb_dt_us(void) { return xfb_dt_us ? xfb_dt_us : 16667; }
+float gxr_last_draw_ms(void) { return g_last_draw_ms; }
 
 /* Redimensionne l'EFB et l'XFB ; l'image déjà copiée en XFB est conservée (agrandie ou réduite) pour que l'écran ne clignote pas. */
 static void resize_targets(int ns) {
@@ -2095,6 +2200,8 @@ static void resize_targets(int ns) {
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         glDeleteFramebuffers(1, &tf); glDeleteTextures(1, &tmp);
     }
+    xfb_have_prev = 0;
+    msaa_rebuild();
     hle_log("[gx] resolution interne %dx -> %dx (EFB %dx%d)%s\n", old, ns, SW, SH, glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE ? "" : " ECHEC FBO");
     gl_epoch++;
 }
@@ -2102,7 +2209,14 @@ static void resize_targets(int ns) {
 void gxr_apply_pending(void) {
     if (!pend_flag) return;
     pend_flag = 0;
-    int ns = pend_scale < 1 ? 1 : pend_scale > 8 ? 8 : pend_scale, na = pend_aniso < 0 ? 0 : pend_aniso > 16 ? 16 : pend_aniso;
+    int ns = pend_scale < 1 ? g_scale : pend_scale > 8 ? 8 : pend_scale;
+    int na = pend_aniso < 0 ? g_aniso : pend_aniso > 16 ? 16 : pend_aniso;
+    if (pend_msaa >= 0 && pend_msaa != g_msaa) {
+        g_msaa = pend_msaa;
+        pend_msaa = -1;
+        msaa_rebuild();
+        gl_epoch++;
+    }
     if (na != g_aniso) {
         int redecode = !na || !g_aniso;   /* les mipmaps n'existent que si l'anisotropie était active au décodage */
         g_aniso = na;
@@ -2116,12 +2230,128 @@ void gxr_apply_pending(void) {
     if (ns != g_scale) resize_targets(ns);
 }
 
-/* Mise à l'échelle finale : 0 = bilinéaire, 1 = AMD FSR 1 (EASU puis RCAS, fsr1_glsl.h), 2 = NVIDIA Image Scaling (nis_present) quand l'image affichée est plus grande que l'image
- * rendue. Réglages du menu F1 et du lanceur (upscale, sharp). */
+/* Mise à l'échelle finale : 0 = bilinéaire, 1 = AMD FSR 1 (EASU+RCAS), 2 = NVIDIA NIS, 3 = AMD CAS, 4 = Qualcomm SGSR v1, 5 = Temporal TSR. */
 #include "fsr1_glsl.h"
+#include "postfx_glsl.h"
 static volatile int g_upscale, g_sharp_idx = 2;
-void gxr_set_upscale(int mode, int sharp) { g_upscale = mode; g_sharp_idx = sharp < 0 ? 0 : sharp > 4 ? 4 : sharp; }
-static int fsr_present(int x0, int y0, int dw, int dh) {
+void gxr_set_upscale(int mode, int sharp) { g_upscale = mode < 0 ? 0 : mode > 5 ? 5 : mode; g_sharp_idx = sharp < 0 ? 0 : sharp > 4 ? 4 : sharp; }
+
+/* ---- SSAO (ombres de contact 3D depuis efb_depth) ---- */
+static void ssao_apply(int pw, int ph) {
+    static GLuint prog, fbo, tmp; static int tw, th, bad;
+    static GLint u_inv, u_str;
+    if (bad || pw <= 0 || ph <= 0) return;
+    if (!prog) {
+        const char* vs = "#version 330 core\nout vec2 v_uv;\nvoid main(){ vec2 p=vec2((gl_VertexID<<1)&2, gl_VertexID&2); v_uv=p; gl_Position=vec4(p*2.0-1.0,0.0,1.0); }\n";
+        GLuint v = compile(GL_VERTEX_SHADER, vs), f = compile(GL_FRAGMENT_SHADER, SSAO_FS);
+        if (!v || !f) { bad = 1; return; }
+        prog = glCreateProgram(); glAttachShader(prog, v); glAttachShader(prog, f); glLinkProgram(prog);
+        GLint ok = 0; glGetProgramiv(prog, GL_LINK_STATUS, &ok);
+        if (!ok) { bad = 1; return; }
+        u_inv = glGetUniformLocation(prog, "u_inv"); u_str = glGetUniformLocation(prog, "u_str");
+        glUseProgram(prog); glUniform1i(glGetUniformLocation(prog, "u_col"), 0); glUniform1i(glGetUniformLocation(prog, "u_dep"), 1);
+        glGenFramebuffers(1, &fbo); glGenTextures(1, &tmp);
+    }
+    if (tw != SW || th != SH) {
+        tw = SW; th = SH;
+        glBindTexture(GL_TEXTURE_2D, tmp);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, SW, SH, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo); glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tmp, 0);
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glDisable(GL_SCISSOR_TEST); glDisable(GL_DEPTH_TEST); glDisable(GL_BLEND); glDisable(GL_CULL_FACE); glColorMask(1, 1, 1, 1);
+    glViewport(0, 0, pw, ph);
+    glUseProgram(prog);
+    glUniform2f(u_inv, 1.0f / (float)SW, 1.0f / (float)SH);
+    glUniform1f(u_str, g_set.ssao >= 2 ? 0.52f : 0.28f);
+    glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, xfb_tex);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, efb_depth);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glBindVertexArray(vao); glDrawArrays(GL_TRIANGLES, 0, 3);
+    glActiveTexture(GL_TEXTURE0);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo); glBindFramebuffer(GL_DRAW_FRAMEBUFFER, xfb_fbo);
+    glBlitFramebuffer(0, 0, pw, ph, 0, 0, pw, ph, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    gl_epoch++;
+}
+
+/* ---- Flux optique GPU (quart de résolution 160x132, RG16F/RGBA16F) : alimente la génération d'images > 60 i/s et le TSR ---- */
+#define FLOW_W 160
+#define FLOW_H 132
+static GLuint flow_fbo_raw, flow_tex_raw, flow_fbo, flow_tex;
+static GLuint flow_est_prog, flow_sm_prog, flow_warp_prog;
+static GLint fl_uvmax, fl_step, fl_rad, fs_inv, fw_uvmax, fw_alpha, fw_cut;
+static int flow_ready, flow_bad, flow_cut;
+static void flow_init(void) {
+    if (flow_ready || flow_bad) return;
+    const char* vs = "#version 330 core\nout vec2 v_uv;\nvoid main(){ vec2 p=vec2((gl_VertexID<<1)&2, gl_VertexID&2); v_uv=p; gl_Position=vec4(p*2.0-1.0,0.0,1.0); }\n";
+    GLuint v = compile(GL_VERTEX_SHADER, vs);
+    GLuint fe = compile(GL_FRAGMENT_SHADER, FLOW_EST_FS), fs = compile(GL_FRAGMENT_SHADER, FLOW_SMOOTH_FS), fw = compile(GL_FRAGMENT_SHADER, FLOW_WARP_FS);
+    if (!v || !fe || !fs || !fw) { flow_bad = 1; hle_log("[flow] shaders flux optique indisponibles\n"); return; }
+    flow_est_prog = glCreateProgram(); glAttachShader(flow_est_prog, v); glAttachShader(flow_est_prog, fe); glLinkProgram(flow_est_prog);
+    flow_sm_prog = glCreateProgram(); glAttachShader(flow_sm_prog, v); glAttachShader(flow_sm_prog, fs); glLinkProgram(flow_sm_prog);
+    flow_warp_prog = glCreateProgram(); glAttachShader(flow_warp_prog, v); glAttachShader(flow_warp_prog, fw); glLinkProgram(flow_warp_prog);
+    GLint ok1 = 0, ok2 = 0, ok3 = 0;
+    glGetProgramiv(flow_est_prog, GL_LINK_STATUS, &ok1); glGetProgramiv(flow_sm_prog, GL_LINK_STATUS, &ok2); glGetProgramiv(flow_warp_prog, GL_LINK_STATUS, &ok3);
+    if (!ok1 || !ok2 || !ok3) { flow_bad = 1; hle_log("[flow] edition de liens flux optique echouee\n"); return; }
+    fl_uvmax = glGetUniformLocation(flow_est_prog, "u_uvmax"); fl_step = glGetUniformLocation(flow_est_prog, "u_step"); fl_rad = glGetUniformLocation(flow_est_prog, "u_rad");
+    glUseProgram(flow_est_prog); glUniform1i(glGetUniformLocation(flow_est_prog, "u_prev"), 0); glUniform1i(glGetUniformLocation(flow_est_prog, "u_curr"), 1);
+    fs_inv = glGetUniformLocation(flow_sm_prog, "u_inv");
+    glUseProgram(flow_sm_prog); glUniform1i(glGetUniformLocation(flow_sm_prog, "u_flow"), 0);
+    fw_uvmax = glGetUniformLocation(flow_warp_prog, "u_uvmax"); fw_alpha = glGetUniformLocation(flow_warp_prog, "u_alpha"); fw_cut = glGetUniformLocation(flow_warp_prog, "u_cut");
+    glUseProgram(flow_warp_prog); glUniform1i(glGetUniformLocation(flow_warp_prog, "u_prev"), 0); glUniform1i(glGetUniformLocation(flow_warp_prog, "u_curr"), 1); glUniform1i(glGetUniformLocation(flow_warp_prog, "u_flow"), 2);
+    glGenTextures(1, &flow_tex_raw); glBindTexture(GL_TEXTURE_2D, flow_tex_raw);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, FLOW_W, FLOW_H, 0, GL_RGBA, GL_HALF_FLOAT, NULL);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glGenFramebuffers(1, &flow_fbo_raw); glBindFramebuffer(GL_FRAMEBUFFER, flow_fbo_raw);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, flow_tex_raw, 0);
+    glGenTextures(1, &flow_tex); glBindTexture(GL_TEXTURE_2D, flow_tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, FLOW_W, FLOW_H, 0, GL_RGBA, GL_HALF_FLOAT, NULL);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glGenFramebuffers(1, &flow_fbo); glBindFramebuffer(GL_FRAMEBUFFER, flow_fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, flow_tex, 0);
+    flow_ready = 1;
+}
+static void flow_update(void) {
+    flow_init();
+    if (!flow_ready || !xfb_have_prev) return;
+    float ux = (float)xfb_w / (float)EFB_W, uy = (float)xfb_h / (float)EFB_H;
+    glDisable(GL_SCISSOR_TEST); glDisable(GL_DEPTH_TEST); glDisable(GL_BLEND); glDisable(GL_CULL_FACE); glColorMask(1, 1, 1, 1);
+    glBindFramebuffer(GL_FRAMEBUFFER, flow_fbo_raw);
+    glViewport(0, 0, FLOW_W, FLOW_H);
+    glUseProgram(flow_est_prog);
+    glUniform2f(fl_uvmax, ux, uy);
+    glUniform2f(fl_step, ux / (float)FLOW_W, uy / (float)FLOW_H);
+    glUniform1i(fl_rad, g_set.framegen >= 2 ? 6 : 4);
+    glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, xfb_prev_tex);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, xfb_tex);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glBindVertexArray(vao); glDrawArrays(GL_TRIANGLES, 0, 3);
+    /* Passe 2 : filtrage bilatéral 3x3 du champ de vecteurs */
+    glBindFramebuffer(GL_FRAMEBUFFER, flow_fbo);
+    glViewport(0, 0, FLOW_W, FLOW_H);
+    glUseProgram(flow_sm_prog);
+    glUniform2f(fs_inv, 1.0f / (float)FLOW_W, 1.0f / (float)FLOW_H);
+    glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, flow_tex_raw);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    /* Détecteur rapide de coupure de scène : échantillonne 4x3 points du canal d'erreur de flux */
+    {
+        float pts[4]; float sum_err = 0.0f; int cnt = 0;
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, flow_fbo); glReadBuffer(GL_COLOR_ATTACHMENT0);
+        for (int gy = 22; gy < FLOW_H; gy += 36) for (int gx = 20; gx < FLOW_W; gx += 40) {
+            glReadPixels(gx, gy, 1, 1, GL_RGBA, GL_FLOAT, pts);
+            sum_err += pts[2]; cnt++;
+        }
+        flow_cut = (cnt > 0 && (sum_err / (float)cnt) > 0.16f) ? 1 : 0;
+    }
+    gl_epoch++;
+}
+
+static int fsr_present(GLuint src_tex, int x0, int y0, int dw, int dh) {
     static GLuint pe, pr, fbo, tex; static int tw, th, bad;
     static GLint e_c0, e_c1, e_c2, e_c3, e_org, r_sharp, r_org;
     if (bad) return 0;
@@ -2147,7 +2377,7 @@ static int fsr_present(int x0, int y0, int dw, int dh) {
         glBindFramebuffer(GL_FRAMEBUFFER, fbo); glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
     }
     GLint isw = 0, ish = 0;
-    glBindTexture(GL_TEXTURE_2D, xfb_tex);
+    glBindTexture(GL_TEXTURE_2D, src_tex);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);   /* texture complète (sans mipmaps) : sinon texelFetch renvoie 0 */
     glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &isw); glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT, &ish);
     float ivw = (float)(xfb_w * g_scale), ivh = (float)(xfb_h * g_scale);
@@ -2185,7 +2415,7 @@ static void nis_config(float sharpness, float k[10]) {
     k[4] = 0.45f; k[5] = 1.0f / (0.9f - 0.45f);
     k[6] = kSharpStrengthMin; k[7] = kSharpStrengthMax - kSharpStrengthMin; k[8] = kSharpLimitMin; k[9] = kSharpLimitMax - kSharpLimitMin;
 }
-static int nis_present(int x0, int y0, int dw, int dh) {
+static int nis_present(GLuint src_tex, int x0, int y0, int dw, int dh) {
     static GLuint pn, pc, coef, fbo, tex; static int tw, th, bad;
     static GLint n_org, n_scale, n_norm, n_imax, n_k, c_org, c_size;
     if (bad) return 0;
@@ -2214,7 +2444,7 @@ static int nis_present(int x0, int y0, int dw, int dh) {
     }
     GLint isw = 0, ish = 0;
     glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, xfb_tex);
+    glBindTexture(GL_TEXTURE_2D, src_tex);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);   /* texture complète (sans mipmaps) */
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &isw); glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT, &ish);
@@ -2228,7 +2458,7 @@ static int nis_present(int x0, int y0, int dw, int dh) {
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
         glBindFramebuffer(GL_FRAMEBUFFER, fbo); glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
-        glBindTexture(GL_TEXTURE_2D, xfb_tex);
+        glBindTexture(GL_TEXTURE_2D, src_tex);
     }
     static int k_sharp = -1; static float k[10];
     if (k_sharp != g_sharp_idx) { k_sharp = g_sharp_idx; nis_config(1.0f - 0.25f * (float)g_sharp_idx, k); }
@@ -2251,24 +2481,134 @@ static int nis_present(int x0, int y0, int dw, int dh) {
     return 1;
 }
 
+/* ---- AMD FidelityFX CAS (upscale == 3) ---- */
+static int cas_present(GLuint src_tex, int x0, int y0, int dw, int dh) {
+    static GLuint prog; static GLint u_scale, u_inv, u_sharp; static int bad;
+    if (bad) return 0;
+    if (!prog) {
+        const char* vs = "#version 330 core\nuniform vec2 u_scale; out vec2 v_uv;\nvoid main(){ vec2 p=vec2((gl_VertexID<<1)&2, gl_VertexID&2); v_uv=p*u_scale; gl_Position=vec4(p*2.0-1.0,0.0,1.0); }\n";
+        GLuint v = compile(GL_VERTEX_SHADER, vs), f = compile(GL_FRAGMENT_SHADER, CAS_FS);
+        if (!v || !f) { bad = 1; return 0; }
+        prog = glCreateProgram(); glAttachShader(prog, v); glAttachShader(prog, f); glLinkProgram(prog);
+        GLint ok = 0; glGetProgramiv(prog, GL_LINK_STATUS, &ok);
+        if (!ok) { bad = 1; return 0; }
+        u_scale = glGetUniformLocation(prog, "u_scale"); u_inv = glGetUniformLocation(prog, "u_inv"); u_sharp = glGetUniformLocation(prog, "u_sharp");
+        glUseProgram(prog); glUniform1i(glGetUniformLocation(prog, "u_tex"), 0);
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glViewport(x0, y0, dw, dh);
+    glUseProgram(prog);
+    glUniform2f(u_scale, (float)xfb_w / (float)EFB_W, (float)xfb_h / (float)EFB_H);
+    glUniform2f(u_inv, 1.0f / (float)SW, 1.0f / (float)SH);
+    glUniform1f(u_sharp, 1.0f - 0.25f * (float)g_sharp_idx);
+    glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, src_tex);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindVertexArray(vao); glDrawArrays(GL_TRIANGLES, 0, 3);
+    return 1;
+}
+
+/* ---- Qualcomm Snapdragon GSR v1 (upscale == 4) ---- */
+static int sgsr_present(GLuint src_tex, int x0, int y0, int dw, int dh) {
+    static GLuint prog; static GLint u_scale, u_src, u_inv, u_sharp; static int bad;
+    if (bad) return 0;
+    if (!prog) {
+        const char* vs = "#version 330 core\nuniform vec2 u_scale; out vec2 v_uv;\nvoid main(){ vec2 p=vec2((gl_VertexID<<1)&2, gl_VertexID&2); v_uv=p*u_scale; gl_Position=vec4(p*2.0-1.0,0.0,1.0); }\n";
+        GLuint v = compile(GL_VERTEX_SHADER, vs), f = compile(GL_FRAGMENT_SHADER, SGSR_FS);
+        if (!v || !f) { bad = 1; return 0; }
+        prog = glCreateProgram(); glAttachShader(prog, v); glAttachShader(prog, f); glLinkProgram(prog);
+        GLint ok = 0; glGetProgramiv(prog, GL_LINK_STATUS, &ok);
+        if (!ok) { bad = 1; return 0; }
+        u_scale = glGetUniformLocation(prog, "u_scale"); u_src = glGetUniformLocation(prog, "u_src");
+        u_inv = glGetUniformLocation(prog, "u_inv"); u_sharp = glGetUniformLocation(prog, "u_sharp");
+        glUseProgram(prog); glUniform1i(glGetUniformLocation(prog, "u_tex"), 0);
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glViewport(x0, y0, dw, dh);
+    glUseProgram(prog);
+    glUniform2f(u_scale, (float)xfb_w / (float)EFB_W, (float)xfb_h / (float)EFB_H);
+    glUniform2f(u_src, (float)SW, (float)SH);
+    glUniform2f(u_inv, 1.0f / (float)SW, 1.0f / (float)SH);
+    glUniform1f(u_sharp, 1.0f - 0.25f * (float)g_sharp_idx);
+    glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, src_tex);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindVertexArray(vao); glDrawArrays(GL_TRIANGLES, 0, 3);
+    return 1;
+}
+
+/* ---- Temporal Super Resolution (upscale == 5 : reprojection temporelle par flux optique + clamping YCoCg) ---- */
+static int tsr_present(GLuint src_tex, int x0, int y0, int dw, int dh) {
+    static GLuint prog, fbo[2], tex[2]; static int tw, th, cur_idx, have_hist, bad;
+    static GLint u_uvmax, u_inv, u_reset, u_sharp;
+    if (bad) return 0;
+    flow_init();
+    if (!flow_ready) return 0;
+    if (!prog) {
+        const char* vs = "#version 330 core\nout vec2 v_uv;\nvoid main(){ vec2 p=vec2((gl_VertexID<<1)&2, gl_VertexID&2); v_uv=p; gl_Position=vec4(p*2.0-1.0,0.0,1.0); }\n";
+        GLuint v = compile(GL_VERTEX_SHADER, vs), f = compile(GL_FRAGMENT_SHADER, TSR_FS);
+        if (!v || !f) { bad = 1; return 0; }
+        prog = glCreateProgram(); glAttachShader(prog, v); glAttachShader(prog, f); glLinkProgram(prog);
+        GLint ok = 0; glGetProgramiv(prog, GL_LINK_STATUS, &ok);
+        if (!ok) { bad = 1; return 0; }
+        u_uvmax = glGetUniformLocation(prog, "u_uvmax"); u_inv = glGetUniformLocation(prog, "u_inv");
+        u_reset = glGetUniformLocation(prog, "u_reset"); u_sharp = glGetUniformLocation(prog, "u_sharp");
+        glUseProgram(prog);
+        glUniform1i(glGetUniformLocation(prog, "u_curr"), 0);
+        glUniform1i(glGetUniformLocation(prog, "u_hist"), 1);
+        glUniform1i(glGetUniformLocation(prog, "u_flow"), 2);
+        glGenFramebuffers(2, fbo); glGenTextures(2, tex);
+    }
+    if (tw != dw || th != dh) {
+        tw = dw; th = dh; have_hist = 0;
+        for (int i = 0; i < 2; i++) {
+            glBindTexture(GL_TEXTURE_2D, tex[i]);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, dw, dh, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            glBindFramebuffer(GL_FRAMEBUFFER, fbo[i]);
+            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex[i], 0);
+        }
+    }
+    int prev_idx = cur_idx ^ 1;
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo[cur_idx]);
+    glViewport(0, 0, dw, dh);
+    glUseProgram(prog);
+    glUniform2f(u_uvmax, (float)xfb_w / (float)EFB_W, (float)xfb_h / (float)EFB_H);
+    glUniform2f(u_inv, 1.0f / (float)SW, 1.0f / (float)SH);
+    glUniform1f(u_reset, (!have_hist || flow_cut) ? 1.0f : 0.0f);
+    glUniform1f(u_sharp, 1.0f - 0.25f * (float)g_sharp_idx);
+    glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, src_tex);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, tex[prev_idx]);
+    glActiveTexture(GL_TEXTURE2); glBindTexture(GL_TEXTURE_2D, flow_tex);
+    glBindVertexArray(vao); glDrawArrays(GL_TRIANGLES, 0, 3);
+    glActiveTexture(GL_TEXTURE0);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo[cur_idx]);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+    glBlitFramebuffer(0, 0, dw, dh, x0, y0, x0 + dw, y0 + dh, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    have_hist = 1;
+    cur_idx = prev_idx;
+    return 1;
+}
+
 /* Vide les dessins fusionnés en attente vers l'EFB. À appeler avant tout changement de framebuffer hors du moteur : la présentation
  * (retrace VI) peut tomber au milieu du flux de dessins du jeu ; sans cela, les derniers dessins en attente (le curseur Poké Ball, dessiné
  * en fin d'image) étaient émis dans la fenêtre puis effacés, au lieu de l'EFB. */
 void gxr_sync(void) { if (gl_ok) gl_sync(); }
-/* Réglages d'image du joueur (luminosité, contraste, saturation, gamma ; 100 = neutre) : passe finale sur la zone de l'image dans la fenêtre,
- * après la mise à l'échelle (simple, FSR ou NIS). Aucune passe quand tout est neutre. */
+/* Réglages d'image du joueur (luminosité, contraste, saturation, gamma, vibrance, tone mapping, CRT) : passe finale unifiée.
+ * Aucune passe quand tout est neutre (0 coût par défaut et en mode déterministe). */
 static void color_post(int x0, int y0, int dw, int dh) {
     extern Settings g_set;
-    if (g_set.bright == 100 && g_set.contrast == 100 && g_set.satur == 100 && g_set.gamma == 100) return;
-    static GLuint prog, tex, u_p; static int tw, th;
+    if (g_set.bright == 100 && g_set.contrast == 100 && g_set.satur == 100 && g_set.gamma == 100 &&
+        g_set.vibrance == 100 && g_set.tonemap == 0 && g_set.crt == 0) return;
+    static GLuint prog, tex, u_p, u_p2; static int tw, th;
     if (!prog) {
         const char* vs = "#version 330 core\nout vec2 v_uv;\nvoid main(){ vec2 p=vec2((gl_VertexID<<1)&2, gl_VertexID&2); v_uv=p; gl_Position=vec4(p*2.0-1.0,0.0,1.0); }\n";
-        const char* fs = "#version 330 core\nin vec2 v_uv; out vec4 o; uniform sampler2D u_tex; uniform vec4 u_p;\n"
-                         "void main(){ vec3 c=texture(u_tex,v_uv).rgb; c=pow(max(c,vec3(0.0)),vec3(1.0/u_p.w)); c*=u_p.x; c=(c-0.5)*u_p.y+0.5;\n"
-                         " float l=dot(c,vec3(0.299,0.587,0.114)); c=mix(vec3(l),c,u_p.z); o=vec4(clamp(c,0.0,1.0),1.0); }\n";
-        GLuint v = compile(GL_VERTEX_SHADER, vs), f = compile(GL_FRAGMENT_SHADER, fs);
+        GLuint v = compile(GL_VERTEX_SHADER, vs), f = compile(GL_FRAGMENT_SHADER, COLOR_POST_V14_FS);
         prog = glCreateProgram(); glAttachShader(prog, v); glAttachShader(prog, f); glLinkProgram(prog);
         u_p = (GLuint)glGetUniformLocation(prog, "u_p");
+        u_p2 = (GLuint)glGetUniformLocation(prog, "u_p2");
         glUseProgram(prog); glUniform1i(glGetUniformLocation(prog, "u_tex"), 0);
         glGenTextures(1, &tex);
     }
@@ -2285,16 +2625,61 @@ static void color_post(int x0, int y0, int dw, int dh) {
     glViewport(x0, y0, dw, dh);
     glUseProgram(prog);
     glUniform4f((GLint)u_p, g_set.bright / 100.0f, g_set.contrast / 100.0f, g_set.satur / 100.0f, g_set.gamma / 100.0f);
+    glUniform4f((GLint)u_p2, g_set.vibrance / 100.0f, (float)g_set.tonemap, (float)g_set.crt, (float)dh);
     glBindVertexArray(vao);
     glDrawArrays(GL_TRIANGLES, 0, 3);
 }
 
-/* Antialiasage FXAA (post-traitement type FXAA 3.11) : relit la zone de l'image à l'écran en échantillonnage bilinéaire
- * (GL_LINEAR), calcule le gradient de luminance sur les 4 coins (NW/NE/SW/SE) et filtre le long du contour avec garde
- * min/max (préserve le texte fin et les étoiles 1 px tout en lissant les diagonales 3D). aa : 0 off, 1 activé, 2 fort. */
+/* Antialiasage post-traitement : aa == 1 FXAA 3.11 standard, aa == 2 FXAA 3.11 fort, aa == 3 SMAA (2 passes morphologiques). */
+static void smaa_post(int x0, int y0, int dw, int dh) {
+    static GLuint pe, pb, src_tex, edge_tex, edge_fbo; static int tw, th, bad;
+    static GLint e_pix, b_pix;
+    if (bad) return;
+    if (!pe) {
+        const char* vs = "#version 330 core\nout vec2 v_uv;\nvoid main(){ vec2 p=vec2((gl_VertexID<<1)&2, gl_VertexID&2); v_uv=p; gl_Position=vec4(p*2.0-1.0,0.0,1.0); }\n";
+        GLuint v = compile(GL_VERTEX_SHADER, vs), fe = compile(GL_FRAGMENT_SHADER, SMAA_EDGE_FS), fb = compile(GL_FRAGMENT_SHADER, SMAA_BLEND_FS);
+        if (!v || !fe || !fb) { bad = 1; return; }
+        pe = glCreateProgram(); glAttachShader(pe, v); glAttachShader(pe, fe); glLinkProgram(pe);
+        pb = glCreateProgram(); glAttachShader(pb, v); glAttachShader(pb, fb); glLinkProgram(pb);
+        GLint ok1 = 0, ok2 = 0; glGetProgramiv(pe, GL_LINK_STATUS, &ok1); glGetProgramiv(pb, GL_LINK_STATUS, &ok2);
+        if (!ok1 || !ok2) { bad = 1; return; }
+        e_pix = glGetUniformLocation(pe, "u_pix"); b_pix = glGetUniformLocation(pb, "u_pix");
+        glUseProgram(pe); glUniform1i(glGetUniformLocation(pe, "u_tex"), 0);
+        glUseProgram(pb); glUniform1i(glGetUniformLocation(pb, "u_tex"), 0); glUniform1i(glGetUniformLocation(pb, "u_edge"), 1);
+        glGenTextures(1, &src_tex); glGenTextures(1, &edge_tex); glGenFramebuffers(1, &edge_fbo);
+    }
+    if (tw != dw || th != dh) {
+        tw = dw; th = dh;
+        glBindTexture(GL_TEXTURE_2D, src_tex);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, dw, dh, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glBindTexture(GL_TEXTURE_2D, edge_tex);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, dw, dh, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glBindFramebuffer(GL_FRAMEBUFFER, edge_fbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, edge_tex, 0);
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, src_tex);
+    glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, x0, y0, dw, dh);
+    glDisable(GL_SCISSOR_TEST); glDisable(GL_DEPTH_TEST); glDisable(GL_BLEND); glDisable(GL_CULL_FACE); glColorMask(1, 1, 1, 1);
+    glBindFramebuffer(GL_FRAMEBUFFER, edge_fbo); glViewport(0, 0, dw, dh);
+    glUseProgram(pe); glUniform2f(e_pix, 1.0f / (float)dw, 1.0f / (float)dh);
+    glBindVertexArray(vao); glDrawArrays(GL_TRIANGLES, 0, 3);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0); glViewport(x0, y0, dw, dh);
+    glUseProgram(pb); glUniform2f(b_pix, 1.0f / (float)dw, 1.0f / (float)dh);
+    glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, src_tex);
+    glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, edge_tex);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    glActiveTexture(GL_TEXTURE0);
+}
+
 static void aa_post(int x0, int y0, int dw, int dh) {
     extern Settings g_set;
     if (g_set.aa <= 0) return;
+    if (g_set.aa == 3) { smaa_post(x0, y0, dw, dh); return; }
     static GLuint prog, tex, u_pix, u_cfg; static int tw, th;
     if (!prog) {
         const char* vs = "#version 330 core\nout vec2 v_uv;\nvoid main(){ vec2 p=vec2((gl_VertexID<<1)&2, gl_VertexID&2); v_uv=p; gl_Position=vec4(p*2.0-1.0,0.0,1.0); }\n";
@@ -2345,15 +2730,22 @@ static void aa_post(int x0, int y0, int dw, int dh) {
     glDrawArrays(GL_TRIANGLES, 0, 3);
 }
 
-void gxr_blit_to_screen(int w, int h) {
-    gl_sync();
+static void present_tex_to_screen(GLuint src_tex, int w, int h) {
     extern void platform_display_rect(int, int, int*, int*, int*, int*);
     int x0, y0, dw, dh;
     platform_display_rect(w, h, &x0, &y0, &dw, &dh);   /* 4:3, ou 16:9 si le jeu rend en écran large (image anamorphosée) */
-    if (g_upscale && (dw > xfb_w * g_scale || dh > xfb_h * g_scale)) {
+    int up = g_upscale;
+    int need_up = (dw > xfb_w * g_scale || dh > xfb_h * g_scale);
+    if (up && (need_up || up == 3 || up == 5)) {
         glDisable(GL_SCISSOR_TEST); glDisable(GL_DEPTH_TEST); glDisable(GL_BLEND); glDisable(GL_CULL_FACE); glColorMask(1, 1, 1, 1);
         glActiveTexture(GL_TEXTURE0);
-        if (g_upscale == 1 ? fsr_present(x0, y0, dw, dh) : nis_present(x0, y0, dw, dh)) { color_post(x0, y0, dw, dh); aa_post(x0, y0, dw, dh); frame_ready = 0; return; }
+        int ok = 0;
+        if (up == 1 && need_up) ok = fsr_present(src_tex, x0, y0, dw, dh);
+        else if (up == 2 && need_up) ok = nis_present(src_tex, x0, y0, dw, dh);
+        else if (up == 3) ok = cas_present(src_tex, x0, y0, dw, dh);
+        else if (up == 4 && need_up) ok = sgsr_present(src_tex, x0, y0, dw, dh);
+        else if (up == 5) ok = tsr_present(src_tex, x0, y0, dw, dh);
+        if (ok) { color_post(x0, y0, dw, dh); aa_post(x0, y0, dw, dh); return; }
     }
     /* Dessin d'un triangle plein écran texturé (plus fiable que glBlitFramebuffer vers le tampon par défaut). */
     static GLuint prog, u_scale;
@@ -2374,7 +2766,7 @@ void gxr_blit_to_screen(int w, int h) {
     glUseProgram(prog);
     glUniform2f((GLint)u_scale, (float)xfb_w / EFB_W, (float)xfb_h / EFB_H);
     glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, xfb_tex);
+    glBindTexture(GL_TEXTURE_2D, src_tex);
     {   /* mise à l'échelle nette (pixels du rendu interne visibles) ou lisse */
         extern Settings g_set; GLint f = g_set.pixfilter ? GL_NEAREST : GL_LINEAR;
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, f); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, f);
@@ -2384,7 +2776,34 @@ void gxr_blit_to_screen(int w, int h) {
     glDrawArrays(GL_TRIANGLES, 0, 3);
     color_post(x0, y0, dw, dh);
     aa_post(x0, y0, dw, dh);
+}
+
+void gxr_blit_to_screen(int w, int h) {
+    gl_sync();
+    present_tex_to_screen(xfb_tex, w, h);
     frame_ready = 0;
+}
+
+/* Synthèse d'une image intermédiaire à t = alpha ∈ [0,1] entre xfb_prev_tex et xfb_tex par flux optique GPU. */
+void gxr_blit_interp(int w, int h, float alpha) {
+    gl_sync();
+    if (!gxr_can_interp() || !flow_ready) { present_tex_to_screen(xfb_tex, w, h); return; }
+    if (alpha < 0.0f) alpha = 0.0f;
+    if (alpha > 1.0f) alpha = 1.0f;
+    glBindFramebuffer(GL_FRAMEBUFFER, xfb_interp_fbo);
+    glDisable(GL_SCISSOR_TEST); glDisable(GL_DEPTH_TEST); glDisable(GL_BLEND); glDisable(GL_CULL_FACE); glColorMask(1, 1, 1, 1);
+    glViewport(0, 0, xfb_w * g_scale, xfb_h * g_scale);
+    glUseProgram(flow_warp_prog);
+    glUniform2f(fw_uvmax, (float)xfb_w / (float)EFB_W, (float)xfb_h / (float)EFB_H);
+    glUniform1f(fw_alpha, alpha);
+    glUniform1f(fw_cut, (float)flow_cut);
+    glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, xfb_prev_tex);
+    glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, xfb_tex);
+    glActiveTexture(GL_TEXTURE2); glBindTexture(GL_TEXTURE_2D, flow_tex);
+    glBindVertexArray(vao); glDrawArrays(GL_TRIANGLES, 0, 3);
+    glActiveTexture(GL_TEXTURE0);
+    present_tex_to_screen(xfb_interp_tex, w, h);
+    gl_epoch++;
 }
 
 static uint32_t shc_tag(void) {
@@ -2466,11 +2885,12 @@ int gxr_init(void) {
     for (int i = 0; i < 3; i++) glEnableVertexAttribArray((GLuint)i);
     glBindFramebuffer(GL_FRAMEBUFFER, efb_fbo);
     glClearColor(0, 0, 0, 1); glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    msaa_rebuild();
     /* Profondeur bornée comme sur GX : le matériel sature la profondeur à 0xFFFFFF au lieu de découper au plan lointain. Sans cela, le quadrilatère
      * d'effacement de profondeur que le jeu pose exactement au plan lointain (avant la jauge de PV 3D) donnait z/w = 1,0000001 et était découpé. */
     glEnable(GL_DEPTH_CLAMP);
     gl_ok = 1;
     shc_open();
-    hle_log("[gx] moteur de rendu OpenGL initialise (EFB %dx%d, echelle %d, anisotrope %d)\n", SW, SH, g_scale, g_aniso);
+    hle_log("[gx] moteur de rendu OpenGL initialise (EFB %dx%d, echelle %d, anisotrope %d, MSAA %dx)\n", SW, SH, g_scale, g_aniso, g_msaa_real);
     return 0;
 }

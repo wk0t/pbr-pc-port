@@ -8,8 +8,8 @@ Ce guide couvre tout ce qu'il faut pour jouer : installation, premier lancement,
 | --- | --- |
 | Windows 10 ou 11, 64 bits | Linux et macOS ne sont pas encore pris en charge. |
 | Une carte graphique OpenGL 3.3 | N'importe quelle carte des dix dernières années. Mettez le pilote à jour ; la « Carte vidéo de base Microsoft » ne suffit pas. |
-| MinGW-w64 GCC 13 ou plus récent | Compile le code du jeu sur votre PC. Le lanceur peut l'installer (WinLibs via `winget`) ou le trouver dans `C:\mingw64`, `C:\msys64\ucrt64`, `C:\w64devkit` ou le `PATH`. |
-| Votre propre image du disque | *Pokémon Battle Revolution*, version européenne **RPBP01**, révision 0. ISO, RVZ, WIA, GCZ, WBFS ou dossier déjà extrait (`sys\` + `files\`). |
+| MinGW-w64 GCC 13 ou plus récent | Téléchargé automatiquement par le lanceur si absent, ou détecté dans `C:\mingw64`, `C:\msys64\ucrt64`, `C:\w64devkit` ou le `PATH`. |
+| Votre propre image du disque | *Pokémon Battle Revolution*, version européenne **RPBP01**, révision 0. `.iso`, `.rvz`, `.wia`, `.gcz`, `.wbfs`, `.ciso` ou dossier extrait (`sys\` + `files\`). Extracteur (`nodtool`) téléchargé automatiquement si nécessaire. |
 | Environ 3 Go libres | Code C généré, objets et exécutable. |
 
 Rien du jeu n'est distribué : le lanceur lit *votre* `main.dol`, le traduit en C et le compile sur votre machine.
@@ -42,56 +42,42 @@ Cliquez sur **JOUER**. Le lanceur se réduit pendant la partie (désactivable da
 
 ## 5. Options du lanceur
 
-### Graphismes
+### Graphismes & FPS
 | Option | Effet |
 | --- | --- |
-| Résolution interne | Rendu 3D de 1× à 8× la résolution de la Wii (de 480p à la 4K et au-delà). Plus haut = plus net, demande une carte plus puissante. |
-| Filtrage anisotrope | Textures plus nettes vues de biais (2× à 16×). |
-| Antialiasage (FXAA) | Lisse les contours du rendu 3D par filtre FXAA 3.11 sur luminance en sous-pixels (désactivé / activé / fort). |
-| Mise à l'échelle | Agrandissement de l'image vers la fenêtre : bilinéaire, AMD FSR 1 ou NVIDIA Image Scaling (NIS). FSR/NIS n'agissent que si la fenêtre est plus grande que la résolution interne. DLSS est impossible (API propriétaire, pas d'OpenGL). |
-| Netteté (FSR / NIS) | Force de la passe d'affinage. |
-| Taille de la fenêtre | Taille de la fenêtre en mode fenêtré : préréglages ou largeur × hauteur personnalisée. |
-| Format d'affichage | Format conservé (bandes noires), étiré, ou pixels entiers (640 ou 854 × 480·k, image nette). |
-| Plein écran | Plein écran sans bordure ; F11 ou Alt+Entrée en jeu. |
-| Écran large 16:9 | Mode large natif du jeu, comme une Wii réglée en 16:9 (pris en compte au lancement). |
-| Synchronisation verticale | Supprime les déchirures et cale directement la cadence 60 Hz sur le VSync sur écran 60 Hz (repli automatique si désactivé par le pilote). |
-| Limiter à 60 images/s | La logique du jeu tourne à 60 Hz ; décocher accélère tout le jeu (plus rapide, pas plus fluide). |
-| Afficher le compteur d'images | Images par seconde dans un coin. |
+| Préréglages rapides (Accueil) | 4 profils en un clic : **Performance APU**, **Équilibré 1080p**, **Qualité 1440p** et **Ultra 4K**. |
+| Résolution interne | Rendu 3D de 1× à 8× la résolution Wii (480p jusqu'à 4K+). |
+| Antialiasage matériel (MSAA) | MSAA matériel OpenGL (`2x`, `4x`, `8x`) sur la scène 3D (EFB). |
+| Upscaler GPU | 6 algorithmes sur tous les GPU OpenGL 3.3 : Bilinéaire, **AMD FSR 1**, **NVIDIA NIS**, **AMD FidelityFX CAS**, **Qualcomm Snapdragon GSR v1**, **Temporal Super Resolution (TSR)**. NVIDIA DLSS n'est pas disponible sous OpenGL (API D3D11/D3D12/Vulkan uniquement). |
+| Post-antialiasage | **FXAA 3.11** (standard / fort) ou **SMAA** (haute qualité). |
+| Filtrage anisotrope | Textures plus nettes vues de biais (`2x` à `16x`). |
+| Occlusion ambiante (SSAO) | Ombres de contact depuis le tampon de profondeur (`Subtil` / `Moyen`). |
+| Cadence d'affichage cible & Flux optique > 60 FPS | Déverrouille l'affichage à **90 / 120 / 144 / 165 / 240 / Auto écran / Illimité** par **génération d'images par flux optique GPU** tout en gardant la logique Wii et l'audio à 60 Hz exacts. |
+| Affichage performances (F3) | Masqué, Compact ou **HUD Télémétrie complète** (FPS présentés, logique Wii, MSAA, Upscaler, temps GPU). |
+| Fenêtre / Format / Plein écran / 16:9 / V-Sync | Taille personnalisable, format conservé / étiré / pixels entiers, plein écran sans bordure (`F11`), 16:9 natif Wii. |
 
-### Image
-Luminosité, contraste, saturation et gamma (100 % = image d'origine), appliqués en passe finale. **Mise à l'échelle nette** montre les pixels du rendu interne sans lissage (idéal avec « pixels entiers »). **Image d'origine** remet les quatre curseurs à 100 %.
+### Image & Couleurs
+Luminosité, contraste, saturation, **vibrance intelligente** et gamma (100 % = d'origine), **Tone Mapping** (ACES Filmic, Reinhard HDR, Pokétopia vif), **filtre rétro CRT / Scanlines** et mise à l'échelle nette.
 
-### Son
-Volume, coupure du son et réverbération du jeu.
+### Son & Console Wii
+Volume, muet, réverbération, sortie Mono/Stéréo/Surround, langue Wii, date/horloge, **vibrations manette (XInput Rumble)** et curseur Windows.
 
-### Console Wii
-Ce que le jeu lit dans les paramètres système de la Wii au démarrage : **langue** (anglais, allemand, français, espagnol, italien, néerlandais), **son** (mono, stéréo, surround) et **date et heure** (horloge du PC, ou date fixe `JJ/MM/AAAA HH:MM`, années 2000 à 2035, pour les événements datés). Choisissez la langue dans laquelle votre sauvegarde a été créée.
+### Mods & Textures
+Gestionnaire complet : packs de textures Dolphin (`mods\textures\`) **et archives `.otr` / `.o2r` / `.zip`** (`mods\`), installation en un clic, activation/désactivation par pack et extraction PNG (`mods\dump\`).
 
-### Commandes
-Résumé des commandes clavier, souris et manette (section 7).
+### Sauvegardes & DS
+Copie datée, restauration, import Dolphin, plus **Importation Nintendo DS Gen 4** (`.sav` / `.dsv` 512 Ko Diamant / Perle / Platine / HeartGold / SoulSilver) avec **inspecteur en direct** (jeu, slot A/B, ID dresseur, équipe et boîtes).
 
-### Sauvegardes
-Copie datée de votre sauvegarde en zip, restauration d'une copie, ou importation d'un dossier de sauvegarde Dolphin. Une copie datée est toujours faite avant un remplacement (`build\recomp\save-backups\`).
+### Wi-Fi LAN & Outils
+Multijoueur PC-à-PC en UDP (`--net`, IP LAN affichée, modes Hôte / 2e fenêtre locale / VPN), benchmark 15 s, visionneuse de journaux intégrée, thème Sombre/Clair et langue FR/EN.
 
-- **Importation Nintendo DS** (`--ds-save`) : sélectionnez une sauvegarde Gen 4 de 512 Ko `.sav` ou `.dsv` DeSmuME (Diamant, Perle, Platine, Or HeartGold, Argent SoulSilver), puis lancez le jeu et ouvrez **Stock → Copier des Pokémon** pour importer nativement votre équipe et vos 18 boîtes PC.
+## 6. Raccourcis en jeu
 
-### Avancé
-| Option | Effet |
-| --- | --- |
-| Fil de rendu dédié | Rendu sur un second fil (recommandé sur processeur multicœur). |
-| Priorité haute | Moins de saccades quand d'autres programmes tournent. |
-| Pause hors de la fenêtre | Le jeu se met en pause (avec un message) quand vous passez à une autre fenêtre. |
-| Réduire le lanceur | Cache le lanceur pendant la partie. |
-| Dossier des sauvegardes / Vider le cache de shaders / Réglages par défaut | Boutons d'entretien. |
-| Réseau PC-à-PC (Wi-Fi LAN / UDP) | Active l'émulation CWF Nintendo en UDP (`--net`, `--net-port`, `--net-peer IP[:PORT]`) : découverte automatique sur le réseau local ou en multi-instances (`27900–27907`), ou connexion directe vers une adresse IP/VPN distante. |
-| Mods | Remplacement et extraction de textures (section 9) ; un dossier de packs personnalisé peut être réglé (vide = `mods\textures`). |
-| Outils | Chemins de DolphinTool (seulement pour extraire les images RVZ/WIA/GCZ) et de gcc, et installation de gcc. |
-| Lancement | Arguments supplémentaires pour le jeu (ex. `--uncapped`) ; **Voir la ligne de commande** l'affiche. |
-| À propos | Version, licence et dépôt. |
-
-## 6. Menu en jeu (F1)
-
-F1 (ou Back + Start à la manette) ouvre un menu sur le jeu en pause, organisé en sections (Rendu / Affichage / Image / Son / Console Wii / Système / Actions) avec défilement : résolution, filtrage, mise à l'échelle, netteté, mise à l'échelle nette, antialiasage FXAA, plein écran, format d'affichage, synchronisation verticale, écran large, curseur Windows, limite à 60 images/s, compteur d'images, **luminosité, contraste, saturation, gamma**, volume, son coupé, réverbération, son de la console, langue et horloge de la console, priorité, pause hors de la fenêtre, puis capture d'écran, aide, réglages par défaut, reprendre et quitter. Tout s'applique immédiatement et est enregistré dans `pbr-settings.cfg`, partagé avec le lanceur.
+- **F1** (ou Back + Start) : menu réglages complet en direct (`pbr-settings.cfg`)
+- **F2** : avance rapide **2×**
+- **F3** : basculer le **HUD Télémétrie** (Masqué → Compact → Complet)
+- **F11 / Alt+Entrée** : plein écran sans bordure
+- **F12** : capture d'écran PNG instantanée dans `screenshots/`
 
 ## 7. Commandes
 
@@ -140,4 +126,4 @@ Pas encore pris en charge : fichiers de mipmaps séparés (`_mip1`… ; les mipm
 
 ## 11. Ce qui n'est pas disponible
 
-Jeu en ligne (la Connexion Wi-Fi Nintendo est fermée), liaison avec une Nintendo DS, et portraits de Lucas et Aurore sur les cartes de combat (ces modèles ne peuvent être mis sur une carte que par triche ; le jeu original n'a pas de pose de portrait pour eux). Voir [`STATUS.md`](STATUS.md).
+Serveurs officiels Nintendo Wi-Fi Connection (fermés ; remplacés par le multijoueur PC-à-PC UDP), liaison radio directe avec une console Nintendo DS physique (remplacée par l'importation de sauvegardes `.sav`/`.dsv` Gen 4), NVIDIA DLSS (API D3D11/D3D12/Vulkan incompatible OpenGL 3.3 ; remplacé par FSR 1, NIS, CAS, SGSR v1 et Temporal TSR), et portraits de Lucas et Aurore sur les cartes de combat. Voir [`STATUS.md`](STATUS.md).

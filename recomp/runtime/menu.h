@@ -1,22 +1,34 @@
-/* Réglages et menu en jeu (menu.c). */
+/* Menu en jeu (F1 ou Retour+Démarrer) et réglages persistants (pbr-settings.cfg). */
 #ifndef PBR_MENU_H
 #define PBR_MENU_H
-typedef struct { int scale, aniso, fullscreen, limit60, volume, mute, show_fps, reverb, widescreen, upscale, sharp, language, soundmode; long long clock; int vsync, aspect, oscursor, priority, bgpause, bright, contrast, satur, gamma, pixfilter, aa; } Settings;   /* bright..gamma : pourcentages (100 = neutre) ; pixfilter : 1 = mise à l'échelle nette ; aa : 0 off, 1 FXAA, 2 FXAA fort (post-traitement) */
-/* upscale : 0 bilinéaire, 1 AMD FSR 1, 2 NVIDIA NIS ; sharp : netteté 0 (maximale) à 4 (voir gx_render.c).
- * Console Wii (lus par le jeu au démarrage, comme sur la console) : language = valeur SCGetLanguage (1 anglais, 2 allemand, 3 français,
- * 4 espagnol, 5 italien, 6 néerlandais) ; soundmode = SCGetSoundMode (0 mono, 1 stéréo, 2 surround) ;
- * vsync : synchronisation verticale ; aspect : 0 format conservé, 1 étiré à la fenêtre, 2 pixels entiers ; oscursor : curseur Windows visible
- * en plus de la Poké Ball ; priority : priorité haute du processus ; bgpause : pause quand la fenêtre perd le focus.
- * clock = 0 : horloge du PC, sinon date et heure de départ de la console AAAAMMJJHHMM (l'horloge avance ensuite normalement). */
+
+typedef struct {
+    int scale, aniso, fullscreen, limit60, volume, mute, show_fps, reverb, widescreen, upscale, sharp, language, soundmode;
+    long long clock;
+    int vsync, aspect, oscursor, priority, bgpause, bright, contrast, satur, gamma, pixfilter, aa;
+    /* Ajouts v1.4 : MSAA matériel, cadence d'affichage > 60 i/s + flux optique, SSAO, tone mapping, vibrance, CRT, vibrations. */
+    int msaa, fpscap, framegen, ssao, tonemap, vibrance, crt, rumble;
+} Settings;
+/* upscale : 0 bilinéaire, 1 AMD FSR 1, 2 NVIDIA NIS, 3 AMD CAS, 4 Qualcomm SGSR, 5 Temporal TSR ; sharp : 0 (max)..4.
+ * aa : 0 off, 1 FXAA, 2 FXAA fort, 3 SMAA ; msaa : 0 off, 2, 4, 8 (multisampling matériel EFB).
+ * fpscap : 60 (défaut), 90, 120, 144, 165, 240, 0 (Auto écran), -1 (Illimité).
+ * framegen : 0 off, 1 Flux optique standard, 2 Flux optique haute qualité (génération d'images > 60 i/s à logique 60 Hz).
+ * show_fps : 0 off, 1 compact, 2 télémétrie complète ; ssao : 0 off, 1 subtil, 2 moyen ; tonemap : 0 off, 1 ACES, 2 Reinhard, 3 Pokétopia.
+ * vibrance : 0..200 (100 neutre) ; crt : 0 off, 1 scanlines, 2 CRT ; rumble : 0/1 (vibrations XInput). */
 extern Settings g_set;
-extern int g_widescreen;   /* format actif (fixé au démarrage : le jeu ne lit SCGetAspectRatio qu'une fois) ; g_set.widescreen = préférence enregistrée */
-extern int g_paused, g_menu_open;
-extern int g_sys_language, g_sys_soundmode;
-extern volatile int g_bg_paused;   /* fenêtre inactive et réglage « pause hors de la fenêtre » */   /* valeurs actives de la console (fixées au démarrage) */
-void settings_load(void);            /* pbr-settings.cfg (répertoire courant) */
+extern int g_paused;         /* 1 quand le menu est ouvert : la boucle VI ne délivre plus de retraces au jeu */
+extern volatile int g_bg_paused; /* 1 quand la fenêtre est à l'arrière-plan et que bgpause est actif */
+extern int g_menu_open;
+extern int g_widescreen;     /* 1 = 16:9 (fixé au démarrage par pbr-settings.cfg ou --wide) */
+extern int g_sys_language;   /* langue Wii (SCGetLanguage) : 1 EN, 2 DE, 3 FR, 4 ES, 5 IT, 6 NL */
+extern int g_sys_soundmode;  /* mode sonore Wii (SCGetSoundMode) : 0 mono, 1 stéréo, 2 surround */
+extern volatile int g_fastfwd; /* 1 = avance rapide 2x (touche F2) */
+
+void settings_load(void);
 void settings_save(void);
-void settings_apply_startup(void);   /* applique cadence, volume et muet ; résolution/anisotropie/plein écran passent par boot.c */
-void menu_present(int w, int h);     /* à chaque présentation, après l'image du jeu */
+void settings_apply_startup(void);
 void menu_toggle(void);
+void menu_present(int w, int h);
 int menu_wants_redraw(void);
+
 #endif

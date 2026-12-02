@@ -27,7 +27,13 @@ typedef ptrdiff_t GLsizeiptr_;
 #define GL_FRAMEBUFFER_COMPLETE 0x8CD5
 #define GL_TEXTURE0 0x84C0
 #define GL_TEXTURE1 0x84C1
+#define GL_TEXTURE2 0x84C2
 #define GL_R32F 0x822E
+#define GL_RG16F 0x822F
+#define GL_RGBA16F 0x881A
+#define GL_RG 0x8227
+#define GL_HALF_FLOAT 0x140B
+#define GL_MAX_SAMPLES 0x8D57
 #ifndef GL_DEPTH_CLAMP
 #define GL_DEPTH_CLAMP 0x864F
 #endif
@@ -81,8 +87,10 @@ typedef ptrdiff_t GLsizeiptr_;
     X(void, FramebufferTexture2D, (GLenum, GLenum, GLenum, GLuint, GLint)) \
     X(GLenum, CheckFramebufferStatus, (GLenum)) \
     X(void, GenRenderbuffers, (GLsizei, GLuint*)) \
+    X(void, DeleteRenderbuffers, (GLsizei, const GLuint*)) \
     X(void, BindRenderbuffer, (GLenum, GLuint)) \
     X(void, RenderbufferStorage, (GLenum, GLenum, GLsizei, GLsizei)) \
+    X(void, RenderbufferStorageMultisample, (GLenum, GLsizei, GLenum, GLsizei, GLsizei)) \
     X(void, FramebufferRenderbuffer, (GLenum, GLenum, GLenum, GLuint)) \
     X(void, BlitFramebuffer, (GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLbitfield, GLenum)) \
     X(void, BlendFuncSeparate, (GLenum, GLenum, GLenum, GLenum)) \

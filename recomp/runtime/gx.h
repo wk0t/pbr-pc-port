@@ -52,11 +52,21 @@ void gxr_perf_log(void);
 
 /* Moteur de rendu (gx_render.c) */
 int gxr_init(void);
+void gxr_set_quality(int scale, int aniso);
+void gxr_set_msaa(int samples);
+void gxr_request_quality(int scale, int aniso);
+void gxr_request_msaa(int samples);
 void gxr_perf_log(void);
 void gxr_draw(int prim, int vat, int count, const uint8_t* data);
 void gxr_bp(uint32_t reg, uint32_t val);
 int gxr_frame_ready(void);
 void gxr_blit_to_screen(int w, int h);
+void gxr_blit_interp(int w, int h, float alpha);
+int gxr_can_interp(void);
+uint64_t gxr_last_xfb_us(void);
+uint64_t gxr_xfb_dt_us(void);
+float gxr_last_draw_ms(void);
+void platform_present_interp(float alpha);
 
 /* Plateforme (platform.c) */
 int platform_init(void);

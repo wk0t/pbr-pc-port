@@ -41,7 +41,7 @@ PAD_SOURCES = ([("Aucun", "none")]
                   for d in ("+", "-")]
                + [("Gâchette gauche (LT)", "lt"), ("Gâchette droite (RT)", "rt")])
 
-VERSION = "1.3.0"   # version du portage (lanceur + paquet) ; package.py la lit pour les informations de version de l'exe
+VERSION = "1.4.0"   # version du portage (lanceur + paquet) ; package.py la lit pour les informations de version de l'exe
 
 GAME_ID = "RPBP01"
 DOL_SHA1 = "ffcd539d239722b8bb27e45c9ad4aacc818c8933"                   # main.dol de RPBP01 (recomp/dol.py)
@@ -54,14 +54,23 @@ NODTOOL_SHA256 = "f65de62c44f0ad5d179eff85bd1e92099713ffacbf717f651fb761129a25c7
 WINLIBS_URL = "https://github.com/brechtsanders/winlibs_mingw/releases/download/16.2.0posix-23.1.3-14.0.0-ucrt-r3/winlibs-x86_64-posix-seh-gcc-16.2.0-mingw-w64ucrt-14.0.0-r3.zip"
 WINLIBS_SHA256 = "3c69305081e4a647144339a936244fcf7d3d9e558319e1ad7be2cd2886d4b6a1"
 
-DEFAULT_CONFIG = {"image": "", "dolphin_tool": "", "gcc": "", "window": [1024, 768], "gx_thread": True, "pgo": False, "minimize": True, "mods": True, "texdump": False,
-                  "mods_dir": "", "extra_args": "", "net_enable": False, "net_port": 27900, "net_peer": "", "ds_save": ""}   # mods_dir : dossier de packs (PBR_MODS) ; net_* : Wi-Fi UDP PC-à-PC ; ds_save : sauvegarde DS Gen 4 (.sav/.dsv)
+DEFAULT_CONFIG = {"image": "", "dolphin_tool": "", "gcc": "", "window": [1280, 960], "gx_thread": True, "pgo": False, "minimize": True, "mods": True, "texdump": False,
+                  "mods_dir": "", "extra_args": "", "net_enable": False, "net_port": 27900, "net_peer": "", "ds_save": "",
+                  "theme": "sombre", "ui_lang": "fr"}
 BUILD_STAMP = os.path.join(BUILD_DIR, "build-stamp.txt")   # empreintes des sources ayant produit le code C et les exécutables en place
 PGO_MARK = os.path.join(BUILD_DIR, "pgo-ok.txt")   # présent : l'exécutable en place a été optimisé par profil
 DEFAULT_SETTINGS = {"scale": 1, "aniso": 0, "fullscreen": 0, "limit60": 1, "volume": 100, "mute": 0, "fps": 0, "reverb": 1, "widescreen": 0, "upscale": 0, "sharp": 2,
                     "language": 3, "soundmode": 1, "clock": 0,
                     "vsync": 0, "aspect": 0, "oscursor": 0, "priority": 0, "bgpause": 0,
-                    "bright": 100, "contrast": 100, "satur": 100, "gamma": 100, "pixfilter": 0, "aa": 0}   # console Wii : langue (SCGetLanguage), son (SCGetSoundMode), date AAAAMMJJHHMM (0 = horloge du PC) ; aa : antialiasage FXAA (0 off, 1 on, 2 fort)
+                    "bright": 100, "contrast": 100, "satur": 100, "gamma": 100, "pixfilter": 0, "aa": 0,
+                    "msaa": 0, "fpscap": 60, "framegen": 0, "ssao": 0, "tonemap": 0, "vibrance": 100, "crt": 0, "rumble": 1}
+
+GRAPHICS_PRESETS = {
+    "low": {"scale": 1, "msaa": 0, "aniso": 0, "upscale": 0, "sharp": 2, "aa": 0, "ssao": 0, "fpscap": 60, "framegen": 0, "tonemap": 0, "crt": 0, "reverb": 0, "vsync": 1},
+    "balanced": {"scale": 2, "msaa": 2, "aniso": 4, "upscale": 3, "sharp": 2, "aa": 1, "ssao": 0, "fpscap": 120, "framegen": 1, "tonemap": 0, "crt": 0, "reverb": 1, "vsync": 0},
+    "quality": {"scale": 3, "msaa": 4, "aniso": 8, "upscale": 1, "sharp": 1, "aa": 3, "ssao": 1, "fpscap": 144, "framegen": 1, "tonemap": 1, "crt": 0, "reverb": 1, "vsync": 0},
+    "ultra": {"scale": 5, "msaa": 4, "aniso": 16, "upscale": 5, "sharp": 1, "aa": 3, "ssao": 2, "fpscap": 0, "framegen": 2, "tonemap": 1, "crt": 0, "reverb": 1, "vsync": 0},
+}
 
 
 class PrepareError(Exception):
@@ -150,8 +159,10 @@ def benchmark(cfg, log, seconds=15):
     if draws:
         line += " ; dessin GL moyen %.2f ms/image" % (sum(draws) / len(draws))
     st = load_settings()
-    line += "  [réglages mesurés : échelle interne x%d, FSR/NIS %s, vsync %s]" % (
-        st.get("scale", 1), ["off", "FSR 1", "NIS"][st.get("upscale", 0)], "on" if st.get("vsync") else "off")
+    up_names = ["off", "FSR 1", "NIS", "CAS", "SGSR", "TSR"]
+    up_s = up_names[st.get("upscale", 0)] if 0 <= st.get("upscale", 0) < len(up_names) else "?"
+    line += "  [réglages mesurés : échelle interne x%d, MSAA %dx, upscaler %s, vsync %s]" % (
+        st.get("scale", 1), st.get("msaa", 0), up_s, "on" if st.get("vsync") else "off")
     log(line)
     return line
 
@@ -873,9 +884,10 @@ def status(cfg):
     gdir = game_dir(cfg)
     ok, msg = check_game_dir(gdir) if os.path.isdir(gdir) else (False, "pas encore extrait")
     out.append(("Disque extrait", ok, (gdir + " — " + msg) if ok and msg else (gdir if ok else msg)))
-    out.append(("symbols.txt", bool(find_symbols()), find_symbols() or "sera téléchargé"))
-    out.append(("DolphinTool", bool(find_dolphin_tool(cfg)), find_dolphin_tool(cfg) or "introuvable (facultatif si dossier extrait ou clé commune)"))
-    out.append(("Compilateur gcc", bool(find_gcc(cfg)), find_gcc(cfg) or "introuvable"))
+    out.append(("symbols.txt", bool(find_symbols()), find_symbols() or "téléchargé automatiquement"))
+    ext = find_dolphin_tool(cfg) or find_nodtool()
+    out.append(("Extracteur disque", bool(ext), ext or "nodtool téléchargé automatiquement"))
+    out.append(("Compilateur gcc", bool(find_gcc(cfg)), find_gcc(cfg) or "MinGW-w64 téléchargé automatiquement"))
     out.append(("Code C généré", os.path.isfile(os.path.join(BUILD_DIR, "gen", "sources.txt")), ""))
     out.append(("Exécutable", bool(find_exe()), find_exe() or "à compiler"))
     return out
@@ -985,3 +997,215 @@ def import_dolphin_save(folder, nand=None):
             _install_save(files, nand)
             return base
     raise PrepareError("Aucune sauvegarde trouvée : choisissez le dossier qui contient GeniusPbr (titre 00010000/52504250 de Dolphin).")
+
+
+# ------------------------------------------------------------------------------------------------ gestionnaire de mods (.otr / .o2r / .zip / dossiers)
+
+def mods_root(cfg=None):
+    d = ((cfg or {}).get("mods_dir") or "").strip()
+    return d if d else os.path.join(ROOT, "mods")
+
+
+def _count_tex_in_dir(d):
+    n = 0
+    for _, _, fs in os.walk(d):
+        for fn in fs:
+            if fn.lower().startswith("tex1_") and fn.lower().endswith(".png"):
+                n += 1
+    return n
+
+
+def _count_tex_in_zip(p):
+    import zipfile
+    try:
+        with zipfile.ZipFile(p) as z:
+            return sum(1 for n in z.namelist() if os.path.basename(n).lower().startswith("tex1_") and n.lower().endswith(".png"))
+    except (OSError, zipfile.BadZipFile):
+        return 0
+
+
+def list_mod_packs(cfg=None):
+    """Liste les packs de textures/mods installés : dossiers dans mods/textures/ et archives .otr/.o2r/.zip dans mods/."""
+    root = mods_root(cfg)
+    out = []
+    if not os.path.isdir(root):
+        return out
+    # 1. Archives dans mods/ (format RecompLauncher .otr/.o2r/.zip)
+    for fn in sorted(os.listdir(root)):
+        full = os.path.join(root, fn)
+        low = fn.lower()
+        if os.path.isfile(full):
+            dis = low.endswith(".disabled")
+            base = fn[:-9] if dis else fn
+            if os.path.splitext(base)[1].lower() in (".otr", ".o2r", ".zip"):
+                out.append({"name": base, "path": full, "kind": os.path.splitext(base)[1].lower().lstrip(".").upper(),
+                            "enabled": not dis, "textures": _count_tex_in_zip(full)})
+    # 2. Dossiers et archives dans mods/textures/
+    tdir = os.path.join(root, "textures")
+    if os.path.isdir(tdir):
+        loose = sum(1 for fn in os.listdir(tdir) if fn.lower().startswith("tex1_") and fn.lower().endswith(".png"))
+        if loose:
+            out.append({"name": "textures/ (fichiers directs)", "path": tdir, "kind": "PNG", "enabled": True, "textures": loose, "readonly": True})
+        for fn in sorted(os.listdir(tdir)):
+            full = os.path.join(tdir, fn)
+            low = fn.lower()
+            dis = low.endswith(".disabled")
+            base = fn[:-9] if dis else fn
+            if os.path.isdir(full):
+                out.append({"name": base, "path": full, "kind": "Dossier", "enabled": not dis, "textures": _count_tex_in_dir(full)})
+            elif os.path.isfile(full) and os.path.splitext(base)[1].lower() in (".otr", ".o2r", ".zip"):
+                out.append({"name": base, "path": full, "kind": os.path.splitext(base)[1].lower().lstrip(".").upper(),
+                            "enabled": not dis, "textures": _count_tex_in_zip(full)})
+    return out
+
+
+def toggle_mod_pack(path):
+    """Active ou désactive un pack (suffixe .disabled ignoré par mods.c)."""
+    if not os.path.exists(path):
+        raise PrepareError("Pack introuvable : " + path)
+    if path.lower().endswith(".disabled"):
+        dst = path[:-9]
+    else:
+        dst = path + ".disabled"
+    os.replace(path, dst)
+    return dst
+
+
+def install_mod_pack(src, cfg=None):
+    """Installe un pack (.otr/.o2r/.zip ou dossier) dans mods/ ou mods/textures/."""
+    root = mods_root(cfg)
+    os.makedirs(root, exist_ok=True)
+    name = os.path.basename(os.path.normpath(src))
+    if os.path.isfile(src):
+        if os.path.splitext(name)[1].lower() not in (".otr", ".o2r", ".zip"):
+            raise PrepareError("Format de pack non pris en charge (utilisez .otr, .o2r, .zip ou un dossier).")
+        dst = os.path.join(root, name)
+        shutil.copy2(src, dst)
+        return dst
+    if os.path.isdir(src):
+        tdir = os.path.join(root, "textures")
+        os.makedirs(tdir, exist_ok=True)
+        dst = os.path.join(tdir, name)
+        if os.path.exists(dst):
+            shutil.rmtree(dst)
+        shutil.copytree(src, dst)
+        return dst
+    raise PrepareError("Source introuvable : " + src)
+
+
+# ------------------------------------------------------------------------------------------------ inspecteur sauvegarde DS Gen 4 (.sav / .dsv)
+
+def _ds_crc16(data):
+    crc = 0xFFFF
+    for b in data:
+        crc ^= b << 8
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x1021) & 0xFFFF if (crc & 0x8000) else (crc << 1) & 0xFFFF
+    return crc
+
+
+def inspect_ds_save(path):
+    """Analyse une sauvegarde Pokémon Gen 4 (.sav / .dsv, 512 Ko) : jeu, slot actif A/B, ID dresseur, équipe et boîtes."""
+    import struct
+    if not path or not os.path.isfile(path):
+        return {"ok": False, "error": "Fichier introuvable."}
+    try:
+        with open(path, "rb") as f:
+            raw = f.read(0x80000)
+    except OSError as e:
+        return {"ok": False, "error": str(e)}
+    if len(raw) < 0x80000:
+        return {"ok": False, "error": f"Taille insuffisante ({len(raw)} octets, 524 288 attendus)."}
+
+    def chk_dp_pt(off, bsz):
+        ftr = off + bsz - 0x14
+        sz, mag = struct.unpack_from("<II", raw, ftr + 8)
+        crc, = struct.unpack_from("<H", raw, ftr + 0x12)
+        if sz != bsz or mag != 0x20060623 or _ds_crc16(raw[off:ftr]) != crc:
+            return None
+        return struct.unpack_from("<I", raw, ftr + 4)[0]
+
+    def chk_hgss(off, bsz):
+        ftr = off + bsz - 0x10
+        sz, = struct.unpack_from("<I", raw, ftr + 4)
+        crc, = struct.unpack_from("<H", raw, ftr + 0x0E)
+        if sz != bsz or _ds_crc16(raw[off:ftr]) != crc:
+            return None
+        return struct.unpack_from("<I", raw, ftr)[0]
+
+    def pick(c0, c1):
+        if c0 is not None and c1 is not None:
+            return 1 if ((c1 - c0) & 0xFFFFFFFF) < 0x80000000 and c1 != c0 else 0
+        return 1 if c1 is not None else (0 if c0 is not None else -1)
+
+    def count_box(buf, stride=0x88, boxes=18, per_box=30, box_step=0xFF0, start=4):
+        n = 0
+        for b in range(boxes):
+            boff = start + b * box_step
+            for i in range(per_box):
+                pid, = struct.unpack_from("<I", buf, boff + i * stride)
+                chk, = struct.unpack_from("<H", buf, boff + i * stride + 6)
+                if pid or chk:
+                    n += 1
+        return n
+
+    # 1. Diamant / Perle
+    gs = pick(chk_dp_pt(0x00000, 0xC100), chk_dp_pt(0x40000, 0xC100))
+    if gs >= 0:
+        ss = pick(chk_dp_pt(0x0C100, 0x121E0), chk_dp_pt(0x4C100, 0x121E0))
+        if ss < 0:
+            ss = gs
+        goff = 0x40000 if gs else 0x00000
+        soff = 0x4C100 if ss else 0x0C100
+        tid, = struct.unpack_from("<H", raw, goff + 0x64 + 0x10)
+        gc = raw[goff + 0x64 + 0x1C]
+        pcnt = min(6, struct.unpack_from("<I", raw, goff + 0x94)[0])
+        bcnt = count_box(raw, start=soff + 4, box_step=0xFF0)
+        game = "Pokémon Perle" if gc == 11 else "Pokémon Diamant"
+        return {"ok": True, "game": game, "slot": "B" if gs else "A", "trainer_id": tid, "party": pcnt, "boxes": bcnt,
+                "summary": f"{game} (Slot {'B' if gs else 'A'}) — ID {tid:05d} | Équipe : {pcnt}/6 | Boîtes PC : {bcnt}"}
+
+    # 2. Platine
+    gs = pick(chk_dp_pt(0x00000, 0xCF2C), chk_dp_pt(0x40000, 0xCF2C))
+    if gs >= 0:
+        ss = pick(chk_dp_pt(0x0CF2C, 0x121E4), chk_dp_pt(0x4CF2C, 0x121E4))
+        if ss < 0:
+            ss = gs
+        goff = 0x40000 if gs else 0x00000
+        soff = 0x4CF2C if ss else 0x0CF2C
+        tid, = struct.unpack_from("<H", raw, goff + 0x68 + 0x10)
+        pcnt = min(6, struct.unpack_from("<I", raw, goff + 0x9C)[0])
+        bcnt = count_box(raw, start=soff + 4, box_step=0xFF0)
+        return {"ok": True, "game": "Pokémon Platine", "slot": "B" if gs else "A", "trainer_id": tid, "party": pcnt, "boxes": bcnt,
+                "summary": f"Pokémon Platine (Slot {'B' if gs else 'A'}) — ID {tid:05d} | Équipe : {pcnt}/6 | Boîtes PC : {bcnt}"}
+
+    # 3. HeartGold / SoulSilver
+    gs = pick(chk_hgss(0x00000, 0xF628), chk_hgss(0x40000, 0xF628))
+    if gs >= 0:
+        ss = pick(chk_hgss(0x0F700, 0x12310), chk_hgss(0x4F700, 0x12310))
+        if ss < 0:
+            ss = gs
+        goff = 0x40000 if gs else 0x00000
+        soff = 0x4F700 if ss else 0x0F700
+        tid, = struct.unpack_from("<H", raw, goff + 0x64 + 0x10)
+        gc = raw[goff + 0x64 + 0x1C]
+        pcnt = min(6, struct.unpack_from("<I", raw, goff + 0x94)[0])
+        bcnt = count_box(raw, start=soff, box_step=0x1000)
+        game = "Pokémon Argent SoulSilver" if gc == 8 else "Pokémon Or HeartGold"
+        return {"ok": True, "game": game, "slot": "B" if gs else "A", "trainer_id": tid, "party": pcnt, "boxes": bcnt,
+                "summary": f"{game} (Slot {'B' if gs else 'A'}) — ID {tid:05d} | Équipe : {pcnt}/6 | Boîtes PC : {bcnt}"}
+
+    return {"ok": False, "error": "Sauvegarde Gen 4 non reconnue ou CRC-16 invalide (Diamant / Perle / Platine / HG / SS 512 Ko)."}
+
+
+def local_lan_ip():
+    """Renvoie l'adresse IPv4 locale LAN du PC (sans envoyer aucun paquet sur le réseau)."""
+    import socket
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("10.255.255.255", 1))
+        return s.getsockname()[0]
+    except OSError:
+        return "127.0.0.1"
+    finally:
+        s.close()

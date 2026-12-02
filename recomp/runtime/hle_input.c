@@ -6,6 +6,7 @@
 #include <string.h>
 #include "hle.h"
 #include "gx.h"
+#include "menu.h"
 #include <math.h>
 
 enum { B_LEFT = 0x0001, B_RIGHT = 0x0002, B_DOWN = 0x0004, B_UP = 0x0008, B_PLUS = 0x0010, B_TWO = 0x0100, B_ONE = 0x0200,
@@ -188,7 +189,9 @@ int input_reads_count(void) { return reads; }
 
 typedef struct { WORD buttons; BYTE lt, rt; SHORT lx, ly, rx, ry; } XPad;
 typedef struct { DWORD packet; XPad gp; } XState;
+typedef struct { WORD left, right; } XVib;
 static DWORD (WINAPI* p_xinput_get)(DWORD, XState*);
+static DWORD (WINAPI* p_xinput_set)(DWORD, XVib*);
 static int xinput_tried;
 
 typedef struct {
@@ -469,6 +472,7 @@ static int gamepad_state(int idx, Pad* out) {
         HMODULE m = LoadLibraryA("xinput1_4.dll"); if (!m) m = LoadLibraryA("xinput9_1_0.dll");
         if (m) {
             p_xinput_get = (DWORD (WINAPI*)(DWORD, XState*))(void*)GetProcAddress(m, "XInputGetState");
+            p_xinput_set = (DWORD (WINAPI*)(DWORD, XVib*))(void*)GetProcAddress(m, "XInputSetState");
         }
     }
     DWORD now = GetTickCount();
@@ -504,6 +508,7 @@ void input_padlist(void) {
         HMODULE m = LoadLibraryA("xinput1_4.dll"); if (!m) m = LoadLibraryA("xinput9_1_0.dll");
         if (m) {
             p_xinput_get = (DWORD (WINAPI*)(DWORD, XState*))(void*)GetProcAddress(m, "XInputGetState");
+            p_xinput_set = (DWORD (WINAPI*)(DWORD, XVib*))(void*)GetProcAddress(m, "XInputSetState");
         }
     }
     printf("Manettes detectees :\n");
@@ -678,4 +683,16 @@ HLE(WPADProbe) {
     Pad g;
     if (chan == 0 || (chan < 4 && gamepad_state((int)chan, &g))) { if (type) wr32(type, 0); RET(0); }
     else { if (type) wr32(type, 255); RET((uint32_t)-1); }
+}
+
+/* void WPADControlMotor(s32 chan, u32 command) : pilote la vibration XInput si activée dans les réglages. */
+HLE(WPADControlMotor) {
+    extern Settings g_set;
+    extern int g_paused;
+    extern volatile int g_bg_paused;
+    uint32_t chan = ARG(0), cmd = ARG(1);
+    if (chan >= 4 || !p_xinput_set) return;
+    int on = (cmd != 0) && g_set.rumble && !g_paused && !g_bg_paused;
+    XVib v = { (WORD)(on ? 28000 : 0), (WORD)(on ? 42000 : 0) };
+    p_xinput_set(chan, &v);
 }

@@ -31,15 +31,12 @@ static void host_path(const char* guest, char* out, size_t cap) {
 
 static void mkdirs(const char* path) {
     char tmp[512]; snprintf(tmp, sizeof tmp, "%s", path);
-    for (char* p = tmp + 1; *p; p++) if (*p == '\\') { *p = 0; CreateDirectoryA(tmp, NULL); *p = '\\'; }
-    CreateDirectoryA(tmp, NULL);
+    for (char* p = tmp + 1; *p; p++) if (*p == '\\') { *p = 0; pbr_mkdir(tmp); *p = '\\'; }
+    pbr_mkdir(tmp);
 }
 
 static int exists(const char* hp, int* is_dir) {
-    DWORD a = GetFileAttributesA(hp);
-    if (a == INVALID_FILE_ATTRIBUTES) return 0;
-    if (is_dir) *is_dir = (a & FILE_ATTRIBUTE_DIRECTORY) != 0;
-    return 1;
+    return pbr_file_info(hp, is_dir, NULL);
 }
 
 typedef struct { uint32_t cb, block; int result; } pending_t;
@@ -67,7 +64,7 @@ static int nand_create(const char* path, int dir) {
     char* s = strrchr(parent, '\\'); if (s) *s = 0;
     mkdirs(parent);
     if (dir) { mkdirs(hp); return NAND_OK; }
-    FILE* f = fopen(hp, "wb"); if (!f) return NAND_ACCESS;
+    FILE* f = pbr_fopen(hp, "wb"); if (!f) return NAND_ACCESS;
     fclose(f); return NAND_OK;
 }
 
@@ -91,7 +88,7 @@ static void ensure_nwc24_cfg(const char* hp) {
         buf[i * 4 + 2] = (uint8_t)(words[i] >> 8);
         buf[i * 4 + 3] = (uint8_t)(words[i]);
     }
-    FILE* f = fopen(hp, "wb");
+    FILE* f = pbr_fopen(hp, "wb");
     if (f) { fwrite(buf, 1, sizeof buf, f); fclose(f); hle_log("[nand] nwc24msg.cfg local genere (%s)\n", hp); }
 }
 
@@ -104,7 +101,7 @@ static int nand_open(const char* path, uint32_t info, uint32_t mode) {
         ensure_nwc24_cfg(hp);
     }
     if (!exists(hp, &d) || d) return NAND_NOEXISTS;
-    FILE* f = fopen(hp, (mode & 2) ? "r+b" : "rb");
+    FILE* f = pbr_fopen(hp, (mode & 2) ? "r+b" : "rb");
     if (!f) return NAND_ACCESS;
     for (int i = 1; i < MAXF; i++) if (!files[i]) {
         files[i] = f;
@@ -170,8 +167,8 @@ HLE(NANDCreateAsync) { STR(p, ARG(0)); finish_async(ARG(3), ARG(4), nand_create(
 HLE(NANDPrivateCreateAsync) { STR(p, ARG(0)); finish_async(ARG(3), ARG(4), nand_create(p, 0)); RET(NAND_OK); }
 HLE(NANDCreateDirAsync) { STR(p, ARG(0)); finish_async(ARG(3), ARG(4), nand_create(p, 1)); RET(NAND_OK); }
 HLE(NANDPrivateCreateDirAsync) { STR(p, ARG(0)); finish_async(ARG(3), ARG(4), nand_create(p, 1)); RET(NAND_OK); }
-HLE(NANDDelete) { STR(p, ARG(0)); char hp[512]; host_path(p, hp, sizeof hp); int d; if (!exists(hp, &d)) { RET(NAND_NOEXISTS); return; } if (d) RemoveDirectoryA(hp); else DeleteFileA(hp); RET(NAND_OK); }
-HLE(NANDPrivateDeleteAsync) { STR(p, ARG(0)); char hp[512]; host_path(p, hp, sizeof hp); int d; int r = NAND_NOEXISTS; if (exists(hp, &d)) { if (d) RemoveDirectoryA(hp); else DeleteFileA(hp); r = NAND_OK; } finish_async(ARG(1), ARG(2), r); RET(NAND_OK); }
+HLE(NANDDelete) { STR(p, ARG(0)); char hp[512]; host_path(p, hp, sizeof hp); int d; if (!exists(hp, &d)) { RET(NAND_NOEXISTS); return; } if (d) pbr_remove_dir(hp); else pbr_remove_file(hp); RET(NAND_OK); }
+HLE(NANDPrivateDeleteAsync) { STR(p, ARG(0)); char hp[512]; host_path(p, hp, sizeof hp); int d; int r = NAND_NOEXISTS; if (exists(hp, &d)) { if (d) pbr_remove_dir(hp); else pbr_remove_file(hp); r = NAND_OK; } finish_async(ARG(1), ARG(2), r); RET(NAND_OK); }
 HLE(NANDOpen) { STR(p, ARG(0)); RET(nand_open(p, ARG(1), ARG(2))); }
 HLE(NANDPrivateOpen) { STR(p, ARG(0)); RET(nand_open(p, ARG(1), ARG(2))); }
 HLE(NANDOpenAsync) { STR(p, ARG(0)); finish_async(ARG(3), ARG(4), nand_open(p, ARG(1), ARG(2))); RET(NAND_OK); }

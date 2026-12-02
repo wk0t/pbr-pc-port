@@ -54,6 +54,25 @@ static uint16_t rd16le(const uint8_t* p) { return (uint16_t)(p[0] | ((uint16_t)p
 static uint32_t rd32le(const uint8_t* p) {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
+static void wr32le(uint8_t* p, uint32_t v) {
+    p[0] = (uint8_t)(v & 0xFFu); p[1] = (uint8_t)((v >> 8) & 0xFFu);
+    p[2] = (uint8_t)((v >> 16) & 0xFFu); p[3] = (uint8_t)((v >> 24) & 0xFFu);
+}
+
+/* Assemble une structure DSParty (capacity=6, currentCount=0..6, 6 * DSPokemon de 0xEC o) depuis le bloc général Gen 4.
+ * DP & HGSS : PartyCount à +0x94, Party à +0x98. Platine : PartyCount à +0x9C, Party à +0xA0. */
+static void ds_build_party(uint8_t* dst, const uint8_t* gen, uint32_t party_off) {
+    uint32_t cnt = rd32le(gen + party_off - 4u);
+    if (cnt > 6u) {
+        /* Tolérance pour d'anciennes sauvegardes de test synthétiques (count placé à +0x98). */
+        uint32_t alt = rd32le(gen + party_off);
+        if (alt <= 6u) { cnt = alt; party_off += 4u; }
+        else cnt = 6u;
+    }
+    wr32le(dst + 0u, 6u);
+    wr32le(dst + 4u, cnt);
+    memcpy(dst + 8u, gen + party_off, 6u * 0xECu);
+}
 
 /* CRC-16-CCITT utilisé par les blocs de sauvegarde Pokémon Génération 4 (polynôme 0x1021, init 0xFFFF). */
 static uint16_t ds_crc16(const uint8_t* data, size_t len) {
@@ -109,7 +128,7 @@ static unsigned count_box_mons(const uint8_t* boxdata) {
 }
 
 static int ds_load_sav(const char* path) {
-    FILE* f = fopen(path, "rb");
+    FILE* f = pbr_fopen(path, "rb");
     if (!f) { hle_log("[ds] fichier introuvable : %s\n", path); return 0; }
     fseek(f, 0, SEEK_END);
     long fsz = ftell(f);
@@ -145,7 +164,7 @@ static int ds_load_sav(const char* path) {
         const uint8_t* gen = raw + (gs ? 0x40000u : 0x00000u);
         const uint8_t* sto = raw + (ss ? 0x4C100u : 0x0C100u);
         memcpy(g_ds.player_data, gen + 0x0060u, DS_PLAYER_LEN);
-        memcpy(g_ds.party_data,  gen + 0x0094u, DS_PARTY_LEN);
+        ds_build_party(g_ds.party_data, gen, 0x0098u);
         memcpy(g_ds.bag_data,    gen + 0x0624u, DS_BAG_LEN);
         memcpy(g_ds.box_data,    sto,           DS_BOXDATA_LEN);
         uint8_t gc = g_ds.player_data[4u + 0x1Cu];
@@ -169,7 +188,7 @@ static int ds_load_sav(const char* path) {
         const uint8_t* gen = raw + (gs ? 0x40000u : 0x00000u);
         const uint8_t* sto = raw + (ss ? 0x4CF2Cu : 0x0CF2Cu);
         memcpy(g_ds.player_data, gen + 0x0064u, DS_PLAYER_LEN);
-        memcpy(g_ds.party_data,  gen + 0x0098u, DS_PARTY_LEN);
+        ds_build_party(g_ds.party_data, gen, 0x00A0u);
         memcpy(g_ds.bag_data,    gen + 0x0630u, DS_BAG_LEN);
         memcpy(g_ds.box_data,    sto,           DS_BOXDATA_LEN);
         snprintf(g_ds.game_label, sizeof g_ds.game_label, "Platine");
@@ -192,8 +211,9 @@ static int ds_load_sav(const char* path) {
         const uint8_t* gen = raw + (gs ? 0x40000u : 0x00000u);
         const uint8_t* sto = raw + (ss ? 0x4F700u : 0x0F700u);
         memcpy(g_ds.player_data, gen + 0x0060u, DS_PLAYER_LEN);
-        memcpy(g_ds.party_data,  gen + 0x0094u, DS_PARTY_LEN);
-        /* Stockage HGSS : 18 boîtes de 0xFF0 octets espacées de 0x1000, noms à +0x12000 -> empaquetage contigu DP/Pt */
+        ds_build_party(g_ds.party_data, gen, 0x0098u);
+        /* Stockage HGSS : currentBox à +0x12300, 18 boîtes de 0xFF0 octets espacées de 0x1000, noms à +0x12000 -> empaquetage contigu DP/Pt */
+        wr32le(g_ds.box_data, (uint32_t)(sto[0x12300u] < 18u ? sto[0x12300u] : 0u));
         for (unsigned b = 0; b < 18u; b++) {
             memcpy(g_ds.box_data + 4u + b * 0xFF0u, sto + b * 0x1000u, 0xFF0u);
         }

@@ -6,18 +6,25 @@
   "inputs": [
     {
       "id": "game",
-      "label": "Your own copy of the European release (RPBP01): a disc image (.iso, .rvz, .wia, .gcz, .wbfs) or a folder extracted with Dolphin (sys + files).",
+      "label": "Your own copy of the European release (RPBP01): any disc image (.iso, .rvz, .wia, .gcz, .wbfs, .ciso) or an extracted folder (sys + files) — extracted automatically.",
+      "help": "No Dolphin install or Wii common key is required; the setup step downloads the open-source nodtool extractor and MinGW-w64 compiler automatically if needed.",
       "formats": [
-        { "type": "file", "extensions": ["iso", "rvz", "wia", "gcz", "wbfs"] },
+        { "type": "file", "extensions": ["iso", "rvz", "wia", "gcz", "wbfs", "ciso"] },
         { "type": "folder" }
       ],
-      "check": { "ids": ["RPBP01"] }
+      "check": { "ids": ["RPBP01"] },
+      "dumps": [
+        { "name": "Europe (En,Fr,De,Es,It)", "size": 4699979776, "crc32": "a6f1a751" }
+      ]
     }
   ],
+  "mods": {
+    "loader": "otr"
+  },
   "prepare": {
     "program": ["PBR-Launcher.exe"],
     "args": ["--prepare", "--game={input:game}"],
-    "label": "Generating and compiling the game from your disc",
+    "label": "Extracting, generating and compiling the game from your disc",
     "done": ["{install}/build/recomp/pbr_recomp.exe"],
     "keeps_copy": true
   },
@@ -37,7 +44,8 @@
         "scale": "1", "aniso": "0", "upscale": "0", "sharp": "2", "widescreen": "0", "aspect": "0", "fullscreen": "0",
         "vsync": "0", "limit60": "1", "fps": "0", "volume": "100", "mute": "0", "reverb": "1", "language": "1", "soundmode": "1",
         "clock": "0", "oscursor": "0", "priority": "0", "bgpause": "0",
-        "bright": "100", "contrast": "100", "satur": "100", "gamma": "100", "pixfilter": "0", "aa": "0"
+        "bright": "100", "contrast": "100", "satur": "100", "gamma": "100", "pixfilter": "0", "aa": "0",
+        "msaa": "0", "fpscap": "60", "framegen": "0", "ssao": "0", "tonemap": "0", "vibrance": "100", "crt": "0", "rumble": "1"
       }
     }
   ],
@@ -48,28 +56,42 @@
       "help": "What the 3D scene is drawn at. 1x is the Wii's own 480p.",
       "choices": [
         { "label": "1x (Wii)", "set": { "scale": "1" } },
-        { "label": "2x", "set": { "scale": "2" } },
+        { "label": "2x (HD)", "set": { "scale": "2" } },
         { "label": "3x (1440p)", "set": { "scale": "3" } },
-        { "label": "4x", "set": { "scale": "4" } },
-        { "label": "5x (about 4K)", "set": { "scale": "5" } },
-        { "label": "6x", "set": { "scale": "6" } },
-        { "label": "8x", "set": { "scale": "8" } }
+        { "label": "4x (QHD+)", "set": { "scale": "4" } },
+        { "label": "5x (~4K)", "set": { "scale": "5" } },
+        { "label": "6x (4K+)", "set": { "scale": "6" } },
+        { "label": "8x (Extreme)", "set": { "scale": "8" } }
       ],
       "defaults": { "scale": "1" }
     },
     {
-      "id": "upscale", "label": "Upscaling", "group": "Graphics",
-      "help": "How the picture is enlarged to the window. FSR and NIS sharpen it when the window is bigger than the internal resolution.",
+      "id": "msaa", "label": "Hardware MSAA", "group": "Graphics",
+      "help": "True hardware multisampling on the 3D EFB render target.",
+      "choices": [
+        { "label": "Off", "set": { "msaa": "0" } },
+        { "label": "2x MSAA", "set": { "msaa": "2" } },
+        { "label": "4x MSAA", "set": { "msaa": "4" } },
+        { "label": "8x MSAA", "set": { "msaa": "8" } }
+      ],
+      "defaults": { "msaa": "0" }
+    },
+    {
+      "id": "upscale", "label": "Upscaling / Super Resolution", "group": "Graphics",
+      "help": "Spatial or temporal upscaling shader applied to the window output (works on NVIDIA, AMD and Intel GPUs).",
       "choices": [
         { "label": "Bilinear (original)", "set": { "upscale": "0" } },
-        { "label": "AMD FSR 1", "set": { "upscale": "1" } },
-        { "label": "NVIDIA NIS", "set": { "upscale": "2" } }
+        { "label": "AMD FSR 1 (EASU + RCAS)", "set": { "upscale": "1" } },
+        { "label": "NVIDIA Image Scaling (NIS)", "set": { "upscale": "2" } },
+        { "label": "AMD FidelityFX CAS", "set": { "upscale": "3" } },
+        { "label": "Qualcomm Snapdragon GSR v1", "set": { "upscale": "4" } },
+        { "label": "Temporal Super Resolution (TSR)", "set": { "upscale": "5" } }
       ],
       "defaults": { "upscale": "0" }
     },
     {
       "id": "sharp", "label": "Sharpness", "group": "Graphics",
-      "help": "Strength of the FSR or NIS sharpening (no effect with bilinear).",
+      "help": "Strength of FSR, NIS, CAS, SGSR or TSR sharpening.",
       "choices": [
         { "label": "Strongest", "set": { "sharp": "0" } },
         { "label": "Strong", "set": { "sharp": "1" } },
@@ -78,6 +100,27 @@
         { "label": "Lightest", "set": { "sharp": "4" } }
       ],
       "defaults": { "sharp": "2" }
+    },
+    {
+      "id": "aa", "label": "Post-process anti-aliasing", "group": "Graphics",
+      "help": "FXAA or SMAA morphological anti-aliasing (SMAA preserves crisp 2D text).",
+      "choices": [
+        { "label": "Off", "set": { "aa": "0" } },
+        { "label": "FXAA 3.11", "set": { "aa": "1" } },
+        { "label": "FXAA 3.11 Strong", "set": { "aa": "2" } },
+        { "label": "SMAA", "set": { "aa": "3" } }
+      ],
+      "defaults": { "aa": "0" }
+    },
+    {
+      "id": "ssao", "label": "Ambient Occlusion (SSAO)", "group": "Graphics",
+      "help": "Subtle depth-buffer contact shadows in 3D arenas.",
+      "choices": [
+        { "label": "Off", "set": { "ssao": "0" } },
+        { "label": "Subtle", "set": { "ssao": "1" } },
+        { "label": "Medium", "set": { "ssao": "2" } }
+      ],
+      "defaults": { "ssao": "0" }
     },
     {
       "id": "aniso", "label": "Anisotropic filtering", "group": "Graphics",
@@ -92,14 +135,29 @@
       "defaults": { "aniso": "0" }
     },
     {
-      "id": "aa", "label": "Antialiasing (FXAA)", "group": "Graphics",
-      "help": "Post-process edge smoothing.",
+      "id": "fpscap", "label": "Target frame rate", "group": "Display",
+      "help": "Display frame rate when Optical Flow Frame Generation is enabled (keeps Wii battle logic at authentic 60 Hz).",
       "choices": [
-        { "label": "Off", "set": { "aa": "0" } },
-        { "label": "On", "set": { "aa": "1" } },
-        { "label": "Strong", "set": { "aa": "2" } }
+        { "label": "60 fps (original)", "set": { "fpscap": "60" } },
+        { "label": "90 fps", "set": { "fpscap": "90" } },
+        { "label": "120 fps", "set": { "fpscap": "120" } },
+        { "label": "144 fps", "set": { "fpscap": "144" } },
+        { "label": "165 fps", "set": { "fpscap": "165" } },
+        { "label": "240 fps", "set": { "fpscap": "240" } },
+        { "label": "Auto (monitor refresh)", "set": { "fpscap": "0" } },
+        { "label": "Unlimited", "set": { "fpscap": "-1" } }
       ],
-      "defaults": { "aa": "0" }
+      "defaults": { "fpscap": "60" }
+    },
+    {
+      "id": "framegen", "label": "Smooth >60 fps (Optical Flow)", "group": "Display",
+      "help": "GPU bidirectional optical-flow frame generation for smooth 90–240+ fps without speeding up the game.",
+      "choices": [
+        { "label": "Off", "set": { "framegen": "0" } },
+        { "label": "Standard", "set": { "framegen": "1" } },
+        { "label": "High Quality", "set": { "framegen": "2" } }
+      ],
+      "defaults": { "framegen": "0" }
     },
     {
       "id": "widescreen", "label": "Widescreen", "group": "Display",
@@ -131,7 +189,7 @@
     },
     {
       "id": "vsync", "label": "V-Sync", "group": "Display",
-      "help": "Removes tearing.",
+      "help": "Removes tearing at 60 Hz.",
       "choices": [
         { "label": "Off", "set": { "vsync": "0" } },
         { "label": "On", "set": { "vsync": "1" } }
@@ -139,19 +197,12 @@
       "defaults": { "vsync": "0" }
     },
     {
-      "id": "limit60", "label": "Frame rate", "group": "Display",
-      "help": "The game runs its logic at 60 Hz. Unlimited makes the whole game run faster, not smoother.",
-      "choices": [
-        { "label": "60 fps (original)", "set": { "limit60": "1" } },
-        { "label": "Unlimited (game runs fast)", "set": { "limit60": "0" } }
-      ],
-      "defaults": { "limit60": "1" }
-    },
-    {
-      "id": "fps", "label": "Frame counter", "group": "Display",
+      "id": "fps", "label": "Performance HUD", "group": "Display",
+      "help": "F3 cycles HUD modes in game.",
       "choices": [
         { "label": "Hidden", "set": { "fps": "0" } },
-        { "label": "Shown", "set": { "fps": "1" } }
+        { "label": "Compact FPS", "set": { "fps": "1" } },
+        { "label": "Full Telemetry", "set": { "fps": "2" } }
       ],
       "defaults": { "fps": "0" }
     },
@@ -171,9 +222,33 @@
       "defaults": { "satur": "100" }
     },
     {
+      "id": "vibrance", "label": "Vibrance", "group": "Picture",
+      "slider": { "key": "vibrance", "min": 0, "max": 200, "step": 5, "format": "%.0f" },
+      "defaults": { "vibrance": "100" }
+    },
+    {
       "id": "gamma", "label": "Gamma", "group": "Picture",
       "slider": { "key": "gamma", "min": 50, "max": 200, "step": 5, "format": "%.0f" },
       "defaults": { "gamma": "100" }
+    },
+    {
+      "id": "tonemap", "label": "Tone mapping", "group": "Picture",
+      "choices": [
+        { "label": "Off (original)", "set": { "tonemap": "0" } },
+        { "label": "ACES Filmic", "set": { "tonemap": "1" } },
+        { "label": "Reinhard Soft HDR", "set": { "tonemap": "2" } },
+        { "label": "Pokétopia Vivid", "set": { "tonemap": "3" } }
+      ],
+      "defaults": { "tonemap": "0" }
+    },
+    {
+      "id": "crt", "label": "Retro CRT filter", "group": "Picture",
+      "choices": [
+        { "label": "Off", "set": { "crt": "0" } },
+        { "label": "Subtle scanlines", "set": { "crt": "1" } },
+        { "label": "CRT Aperture Grille", "set": { "crt": "2" } }
+      ],
+      "defaults": { "crt": "0" }
     },
     {
       "id": "pixfilter", "label": "Scaling filter", "group": "Picture",
@@ -199,6 +274,15 @@
       "defaults": { "reverb": "1" }
     },
     {
+      "id": "rumble", "label": "Controller vibration", "group": "Sound",
+      "help": "Maps Wii Remote rumble (WPADControlMotor) to XInput controller vibration.",
+      "choices": [
+        { "label": "On", "set": { "rumble": "1" } },
+        { "label": "Off", "set": { "rumble": "0" } }
+      ],
+      "defaults": { "rumble": "1" }
+    },
+    {
       "id": "language", "label": "Console language", "group": "Wii console",
       "help": "The Wii system language the game reads. A save only loads in the language it was made in.",
       "choices": [
@@ -219,6 +303,15 @@
         { "label": "Surround", "set": { "soundmode": "2" } }
       ],
       "defaults": { "soundmode": "1" }
+    },
+    {
+      "id": "limit60", "label": "Game logic speed", "group": "Advanced",
+      "help": "Use Smooth >60 fps (Optical Flow) for higher FPS at normal speed; Unlimited logic speeds up the whole game.",
+      "choices": [
+        { "label": "60 Hz (original speed)", "set": { "limit60": "1" } },
+        { "label": "Unlimited (fast-forward)", "set": { "limit60": "0" } }
+      ],
+      "defaults": { "limit60": "1" }
     },
     {
       "id": "bgpause", "label": "Pause in background", "group": "Advanced",
@@ -252,22 +345,22 @@
     "graphics": "opengl",
     "lines": 480,
     "allowed": false,
-    "reason": "The game is started by PBR-Launcher.exe and draws with OpenGL; it has its own FSR, NIS and picture settings."
+    "reason": "The game is started by PBR-Launcher.exe and draws with OpenGL; it has its own FSR, NIS, CAS, SGSR, TSR, SSAO, SMAA and picture settings."
   },
   "saves": ["{install}/build/recomp/nand", "{install}/pbr-settings.cfg"],
   "folders": {
     "saves": [{ "path": "{install}/build/recomp/nand" }],
     "logs": [{ "path": "{install}/launcher" }],
-    "mods": [{ "path": "{install}/mods/textures" }],
+    "mods": [{ "path": "{install}/mods" }],
     "game": [{ "path": "{install}/game" }]
   },
   "actions": [
     { "id": "saves", "label": "Saves", "help": "Your Wii save (GeniusPbr).", "open": "saves" },
-    { "id": "mods", "label": "Texture packs", "help": "Put Dolphin-style texture packs (tex1_*.png) here.", "open": "mods" },
-    { "id": "logs", "label": "Logs", "help": "pbr-recomp.log and the logs of the two previous runs.", "open": "logs" }
+    { "id": "mods", "label": "Mods & texture packs", "help": "Put .otr / .o2r / .zip packs or Dolphin texture folders (tex1_*.png) here.", "open": "mods" },
+    { "id": "logs", "label": "Logs", "help": "pbr-recomp.log, pbr-prepare.log and previous runs.", "open": "logs" }
   ],
   "exit_codes": {
-    "1": "The game could not be prepared or started. Open the log (Logs button) for the reason.",
+    "1": "The game could not be prepared or started. Open launcher/pbr-prepare.log or pbr-recomp.log (Logs button) for the reason.",
     "2": "The game's program (main.dol) is missing. Set the game up again with your disc.",
     "3": "OpenGL 3.3 is unavailable: install your graphics driver and plug the screen into that card."
   }

@@ -8,8 +8,8 @@ This guide covers everything a player needs: installation, first launch, every l
 | --- | --- |
 | Windows 10 or 11, 64-bit | Linux and macOS are not supported yet. |
 | A GPU with OpenGL 3.3 | Any GPU from the last ten years. Update the driver; the "Microsoft Basic Display Adapter" is not enough. |
-| MinGW-w64 GCC 13 or newer | Compiles the game code on your PC. The launcher can install it (WinLibs through `winget`) or find it in `C:\mingw64`, `C:\msys64\ucrt64`, `C:\w64devkit` or `PATH`. |
-| Your own disc image | *Pokémon Battle Revolution*, European version **RPBP01**, revision 0. ISO, RVZ, WIA, GCZ, WBFS or an already extracted folder (`sys\` + `files\`). |
+| MinGW-w64 GCC 13 or newer | Downloaded automatically by the launcher if absent, or detected in `C:\mingw64`, `C:\msys64\ucrt64`, `C:\w64devkit` or `PATH`. |
+| Your own disc image | *Pokémon Battle Revolution*, European version **RPBP01**, revision 0. `.iso`, `.rvz`, `.wia`, `.gcz`, `.wbfs`, `.ciso` or extracted folder (`sys\` + `files\`). Disc extractor (`nodtool`) downloaded automatically if needed. |
 | About 3 GB of free space | Generated C code, objects and the executable. |
 
 Nothing from the game is distributed: the launcher reads *your* `main.dol`, translates it to C and compiles it locally.
@@ -42,56 +42,42 @@ Click **PLAY** [JOUER]. The launcher minimises itself while you play (can be dis
 
 ## 5. Launcher options
 
-### Graphics [Graphismes]
+### Graphics & FPS
 | Option | Effect |
 | --- | --- |
-| Internal resolution | Renders the 3D scene at 1× to 8× the Wii resolution (480p to 4K and beyond). Higher = sharper, needs a stronger GPU. |
-| Anisotropic filtering | Sharper textures at grazing angles (2× to 16×). |
-| Antialiasing (FXAA) | Smooths 3D edges using FXAA 3.11 luma-based subpixel filtering (off / on / strong). |
-| Upscaling | How the image is enlarged to the window: bilinear, AMD FSR 1 or NVIDIA Image Scaling (NIS). FSR/NIS only act when the window is larger than the internal resolution. DLSS is impossible (proprietary API, no OpenGL). |
-| Sharpness (FSR / NIS) | Strength of the sharpening pass. |
-| Window size | Size of the game window in windowed mode: presets or a custom width × height. |
-| Display format | Keep aspect (black bars), stretch, or integer pixels (640 or 854 × 480·k, crisp). |
-| Fullscreen | Borderless fullscreen; F11 or Alt+Enter in game. |
-| 16:9 widescreen | The game's native widescreen mode, as on a Wii set to 16:9 (applied at launch). |
-| Vertical sync | Removes tearing and locks the 60 Hz game cadence directly to VSync on 60 Hz displays (automatic fallback if disabled in driver). |
-| Limit to 60 fps | The game logic runs at 60 Hz; unchecking it makes the whole game run faster (not smoother). |
-| Show frame counter | Shows frames per second in the corner. |
+| Quick Presets (Home) | 4 one-click profiles: **APU Performance**, **Balanced 1080p**, **Quality 1440p**, and **Ultra 4K**. |
+| Internal resolution | Renders the 3D scene at 1× to 8× the Wii resolution (480p to 4K+). |
+| Hardware MSAA | OpenGL hardware multisampling (`2x`, `4x`, `8x`) on the 3D EFB. |
+| GPU Upscaler | 6 cross-GPU OpenGL 3.3 algorithms: Bilinear, **AMD FSR 1**, **NVIDIA NIS**, **AMD FidelityFX CAS**, **Qualcomm Snapdragon GSR v1**, **Temporal Super Resolution (TSR)**. NVIDIA DLSS is not available on OpenGL (D3D11/D3D12/Vulkan only). |
+| Post-antialiasing | **FXAA 3.11** (standard / strong) or **SMAA** (high quality). |
+| Anisotropic filtering | Sharper textures at grazing angles (`2x` to `16x`). |
+| Ambient occlusion (SSAO) | Depth-buffer contact shadows (`Subtle` / `Medium`). |
+| Target FPS & Optical-Flow > 60 FPS | Unlocks presentation to **90 / 120 / 144 / 165 / 240 / Monitor Hz / Unlimited** using **GPU Bidirectional Optical-Flow Frame Generation** while keeping Wii logic and audio locked at exact 60 Hz. |
+| Performance HUD (F3) | Hidden, Compact, or **Full Telemetry HUD** (presented FPS, Wii logic, MSAA, Upscaler, GPU time). |
+| Window / Aspect / Fullscreen / 16:9 / V-Sync | Preset or custom window size, keep-aspect / stretch / integer pixels, borderless fullscreen (`F11`), native Wii 16:9. |
 
-### Image
-Brightness, contrast, saturation and gamma (100 % = original picture), applied as a final pass. **Sharp scaling** shows the internal-resolution pixels without smoothing (best with "integer pixels"). **Original image** resets the four sliders.
+### Image & Color
+Brightness, contrast, saturation, **smart vibrance**, and gamma (100 % = original), **Tone Mapping** (ACES Filmic, Reinhard HDR, Pokétopia Vivid), **retro CRT / Scanlines**, and sharp pixel scaling.
 
-### Sound [Son]
-Volume, mute, and the game's reverb.
+### Audio & Wii Console
+Volume, mute, reverb, Mono/Stereo/Surround, console language, console clock, **XInput controller rumble**, and Windows cursor toggle.
 
-### Wii console [Console Wii]
-What the game reads from the Wii system settings at boot: **language** (English, German, French, Spanish, Italian, Dutch), **sound mode** (mono, stereo, surround) and **date and time** (PC clock, or a fixed date `DD/MM/YYYY HH:MM`, years 2000–2035, for date-based events). Use the language your save was created with.
+### Mods & Textures
+Full Mod Manager: Dolphin texture packs (`mods\textures\`) **and `.otr` / `.o2r` / `.zip` archives** (`mods\`), one-click install, per-pack enable/disable, and PNG texture dumping (`mods\dump\`).
 
-### Controls [Commandes]
-Summary of the keyboard, mouse and gamepad controls (see section 7).
+### Saves & DS
+Dated zip backup, restore, Dolphin save import, plus **Gen 4 Nintendo DS Importer** (512 KB `.sav` / `.dsv` for Diamond, Pearl, Platinum, HeartGold, SoulSilver) with a **live Save Inspector** (game version, slot A/B, Trainer ID, party & box counts).
 
-### Saves [Sauvegardes]
-Back up your save to a dated zip, restore a backup, or import a Dolphin save folder. A dated copy is always made before anything is replaced (`build\recomp\save-backups\`).
+### Wi-Fi LAN & Tools
+PC-to-PC UDP multiplayer (`--net`, displays local LAN IP, Host / 2nd Local Window / VPN presets), 15 s benchmark, built-in Log Viewer, Dark/Light themes, and FR/EN UI language toggle.
 
-- **Nintendo DS Import** (`--ds-save`): pick a 512 KB Gen 4 `.sav` or DeSmuME `.dsv` save file (Diamond, Pearl, Platinum, HeartGold, SoulSilver), then launch the game and open **Storage → Copy Pokémon** to import your party and all 18 PC boxes natively.
+## 6. In-game hotkeys
 
-### Advanced [Avancé]
-| Option | Effect |
-| --- | --- |
-| Dedicated render thread | Renders on a second thread (recommended on multi-core CPUs). |
-| High priority | Fewer hitches when other programs run. |
-| Pause when the window is inactive | The game pauses (with a message) when you switch to another window. |
-| Minimise the launcher | Hides the launcher while playing. |
-| Saves folder / Clear shader cache / Default settings | Maintenance buttons. |
-| PC-to-PC Network (Wi-Fi LAN / UDP) | Enables direct PC-to-PC Nintendo WFC emulation (`--net`, `--net-port`, `--net-peer IP[:PORT]`): auto-discovers peers on LAN or local multi-instance (`27900–27907`), or connects directly to a remote IP/VPN peer. |
-| Mods | Enable texture replacement and texture extraction (section 9); a custom pack folder can be set (empty = `mods\textures`). |
-| Tools | Paths to DolphinTool (only to extract RVZ/WIA/GCZ images) and gcc, plus a gcc installer. |
-| Launch | Extra command-line arguments for the game (e.g. `--uncapped`); **See the command line** shows the exact command. |
-| About | Version, license and repository information. |
-
-## 6. In-game menu (F1)
-
-F1 (or Back + Start on a gamepad) opens a menu over the paused game, grouped in sections (Rendering / Display / Image / Sound / Wii console / System / Actions) with scrolling: resolution, filtering, upscaling, sharpness, sharp scaling, FXAA antialiasing, fullscreen, display format, vsync, widescreen, Windows cursor, 60 fps limit, frame counter, **brightness, contrast, saturation, gamma**, volume, mute, reverb, console sound, console language and clock, priority, background pause, plus screenshot, help, default settings, resume and quit. Changes apply immediately and are saved to `pbr-settings.cfg`, shared with the launcher.
+- **F1** (or Back + Start): full live settings menu (`pbr-settings.cfg`)
+- **F2**: **2×** Fast-Forward
+- **F3**: cycle **Telemetry HUD** (Off → Compact → Full)
+- **F11 / Alt+Enter**: borderless fullscreen
+- **F12**: instant PNG screenshot in `screenshots/`
 
 ## 7. Controls
 
@@ -140,4 +126,4 @@ Not supported yet: separate mipmap files (`_mip1`…; mipmaps are generated), DD
 
 ## 11. What is not available
 
-Online play (Nintendo Wi-Fi Connection is closed), connection to a Nintendo DS, and Lucas/Dawn portraits on Battle Passes (these models can only be put on a pass by cheating; the original game has no portrait pose for them). See [`STATUS.md`](STATUS.md).
+Official Nintendo Wi-Fi Connection servers (shut down; replaced by direct PC-to-PC UDP multiplayer), live wireless Nintendo DS Battle Mode (replaced by Gen 4 `.sav`/`.dsv` save import), NVIDIA DLSS (D3D11/D3D12/Vulkan only; replaced by cross-GPU FSR 1, NIS, CAS, SGSR v1, and Temporal TSR), and Lucas/Dawn portraits on Battle Passes. See [`STATUS.md`](STATUS.md).

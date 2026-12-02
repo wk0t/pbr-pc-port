@@ -7,8 +7,10 @@
 #include "hle.h"
 #include "gx.h"
 #include "menu.h"
+#include "mods.h"
 void gxr_apply_pending(void);
 void gxr_force_redraw(void);
+volatile int g_fastfwd;
 
 #define X(ret, name, args) PFN_gl##name gl##name;
 GLF_LIST(X)
@@ -46,8 +48,21 @@ static void update_monitor_hz(void) {
     }
 }
 int platform_refresh_hz(void) { return g_monitor_hz; }
+int platform_target_fps(void) {
+    extern int g_det;
+    if (g_det || g_set.framegen <= 0) return 60;
+    if (g_set.fpscap < 0) return 0;   /* illimité */
+    if (g_set.fpscap == 0) return g_monitor_hz > 60 ? g_monitor_hz : 120;
+    return g_set.fpscap;
+}
+int platform_interp_active(void) {
+    extern int g_det;
+    return !g_det && g_show_window && hwnd && !IsIconic(hwnd) && !g_paused && !g_bg_paused &&
+           g_set.framegen > 0 && (g_set.fpscap < 0 || g_set.fpscap == 0 || g_set.fpscap > 60) && gxr_can_interp();
+}
 int platform_vsync_60hz(void) {
     extern int g_det;
+    if (platform_interp_active()) return 0;
     return !g_det && g_set.vsync && g_swap_interval_ok && g_show_window && hwnd && !IsIconic(hwnd) && g_monitor_hz >= 58 && g_monitor_hz <= 62;
 }
 int platform_vsync_locked(void) { return g_vsync_locked && platform_vsync_60hz(); }
@@ -131,6 +146,9 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_DISPLAYCHANGE: case WM_MOVE: update_monitor_hz(); return 0;
     case WM_KEYDOWN: case WM_SYSKEYDOWN:
         if (w == VK_F11 || (w == VK_RETURN && (GetKeyState(VK_MENU) & 0x8000))) { if (!(l & 0x40000000)) { toggle_fullscreen(); settings_save(); } return 0; }   /* pas de répétition automatique */
+        if (w == VK_F2 && !(l & 0x40000000)) { g_fastfwd = !g_fastfwd; hle_log("[jeu] avance rapide 2x : %s\n", g_fastfwd ? "ON" : "OFF"); return 0; }
+        if (w == VK_F3 && !(l & 0x40000000)) { g_set.show_fps = (g_set.show_fps + 1) % 3; settings_save(); return 0; }
+        if (w == VK_F12 && !(l & 0x40000000)) { platform_request_screenshot(); return 0; }
         if (w < 256) platform_keys[w] = 1;
         if (w == VK_F4 && (GetKeyState(VK_MENU) & 0x8000)) sched_quit();
         return 0;
@@ -164,7 +182,7 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_MBUTTONDOWN: platform_keys[4] = 1; platform_latch[4] = 1; return 0;   /* molette cliquée = B aussi (VK_MBUTTON = 4) */
     case WM_MBUTTONUP: platform_keys[4] = 0; return 0;
     case WM_MOUSEWHEEL: wheel_ticks += GET_WHEEL_DELTA_WPARAM(w) / WHEEL_DELTA; return 0;
-    case WM_KILLFOCUS: memset(platform_keys, 0, sizeof platform_keys); return 0;
+    case WM_KILLFOCUS: memset(platform_keys, 0, sizeof platform_keys); memset(platform_latch, 0, sizeof platform_latch); return 0;
     }
     return DefWindowProcA(h, m, w, l);
 }
@@ -232,7 +250,7 @@ static void save_bmp(const char* path, int w, int h) {
     if (!px) return;
     glReadBuffer(GL_BACK);
     glReadPixels(0, 0, w, h, GL_BGRA, GL_UNSIGNED_BYTE, px);
-    FILE* f = fopen(path, "wb");
+    FILE* f = pbr_fopen(path, "wb");
     if (f) {
         uint32_t size = 54 + (uint32_t)w * h * 4;
         uint8_t hdr[54] = { 'B', 'M' };
@@ -244,15 +262,60 @@ static void save_bmp(const char* path, int w, int h) {
     free(px);
 }
 
+static void save_screenshot_png(int w, int h) {
+    uint8_t* px = (uint8_t*)malloc((size_t)w * h * 4);
+    if (!px) return;
+    glReadBuffer(GL_BACK);
+    glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    /* OpenGL lit de bas en haut : retournement vertical pour PNG */
+    uint8_t* row = (uint8_t*)malloc((size_t)w * 4);
+    if (row) {
+        for (int y = 0; y < h / 2; y++) {
+            uint8_t* a = px + (size_t)y * (size_t)w * 4;
+            uint8_t* b = px + (size_t)(h - 1 - y) * (size_t)w * 4;
+            memcpy(row, a, (size_t)w * 4); memcpy(a, b, (size_t)w * 4); memcpy(b, row, (size_t)w * 4);
+        }
+        free(row);
+    }
+    pbr_mkdir("screenshots");
+    SYSTEMTIME st; GetLocalTime(&st);
+    static unsigned shot_n;
+    char p[128];
+    snprintf(p, sizeof p, "screenshots\\pbr-%04u%02u%02u-%02u%02u%02u-%02u.png",
+             st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, ++shot_n % 100);
+    if (mods_save_png(p, px, w, h)) hle_log("[plateforme] capture PNG ecrite : %s (%dx%d)\n", p, w, h);
+    else {
+        snprintf(p, sizeof p, "capture-%04u.bmp", shot_n);
+        save_bmp(p, w, h);
+    }
+    free(px);
+}
+
+/* Présentation d'une image intermédiaire générée par flux optique GPU (> 60 i/s) sans incrémenter la logique Wii. */
+void platform_present_interp(float alpha) {
+    if (!hdc || !hwnd || IsIconic(hwnd)) return;
+    RECT cr;
+    if (GetClientRect(hwnd, &cr) && cr.right > 0 && cr.bottom > 0) { win_w = cr.right; win_h = cr.bottom; }
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glDisable(GL_SCISSOR_TEST); glColorMask(1, 1, 1, 1);
+    glViewport(0, 0, win_w, win_h);
+    glClearColor(0, 0, 0, 1); glClear(GL_COLOR_BUFFER_BIT);
+    gxr_blit_interp(win_w, win_h, alpha);
+    menu_present(win_w, win_h);
+    SwapBuffers(hdc);
+}
+
 void platform_present(void) {
     if (!hdc) return;
+    if (g_show_window && hwnd && IsIconic(hwnd) && g_shot_frame < 0) { g_vsync_locked = 0; return; }
     { extern void gxr_sync(void); gxr_sync(); }
     {   /* synchronisation verticale modifiée par le menu (le contexte GL est courant sur ce fil) */
         static int cur_vs = -1;
-        if (cur_vs != g_set.vsync) { PFN_wglSwapIntervalEXT sw = (PFN_wglSwapIntervalEXT)(void*)wglGetProcAddress("wglSwapIntervalEXT"); if (sw) g_swap_interval_ok = sw(g_set.vsync ? 1 : 0) ? 1 : 0; cur_vs = g_set.vsync; g_vsync_locked = 0; }
+        int want_vs = (g_set.vsync && !platform_interp_active()) ? 1 : 0;
+        if (cur_vs != want_vs) { PFN_wglSwapIntervalEXT sw = (PFN_wglSwapIntervalEXT)(void*)wglGetProcAddress("wglSwapIntervalEXT"); if (sw) g_swap_interval_ok = sw(want_vs) ? 1 : 0; cur_vs = want_vs; g_vsync_locked = 0; }
     }   /* dessins en attente vers l'EFB avant de quitter son framebuffer (curseur perdu sinon) */
     if (menu_wants_redraw()) gxr_force_redraw();   /* menu ouvert : le jeu est en pause, l'image figée est redessinée sous le menu */
-    gxr_apply_pending();                           /* résolution interne / anisotropie modifiées par le menu */
+    gxr_apply_pending();                           /* résolution interne / anisotropie / MSAA modifiés par le menu */
     if (!gxr_frame_ready()) { g_vsync_locked = 0; return; }
     RECT cr;
     if (GetClientRect(hwnd, &cr) && cr.right > 0 && cr.bottom > 0) { win_w = cr.right; win_h = cr.bottom; }
@@ -262,9 +325,8 @@ void platform_present(void) {
     glClearColor(0, 0, 0, 1); glClear(GL_COLOR_BUFFER_BIT);
     gxr_blit_to_screen(win_w, win_h);
     presented++;
-    if (req_shot && --req_shot == 0) {   /* capture demandée par le menu : image du jeu sans le menu */
-        static unsigned shot_n; char p[64]; snprintf(p, sizeof p, "capture-%04u.bmp", ++shot_n);
-        save_bmp(p, win_w, win_h);
+    if (req_shot && --req_shot == 0) {   /* capture demandée par F12 ou par le menu : image du jeu sans le menu */
+        save_screenshot_png(win_w, win_h);
     }
     menu_present(win_w, win_h);
     /* --shot / --shot-every capturent aussi le menu et le compteur d'images quand ils sont affichés */

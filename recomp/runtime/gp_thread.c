@@ -129,6 +129,7 @@ static DWORD WINAPI gp_main(LPVOID p) {
     (void)p;
     platform_gl_attach();
     static uint8_t buf[65536];
+    uint64_t last_pres_us = host_now_us();
     for (;;) {
         service_mailbox();
         uint64_t head = __atomic_load_n(&ring_head, __ATOMIC_ACQUIRE), tail = ring_tail;
@@ -146,10 +147,28 @@ static DWORD WINAPI gp_main(LPVOID p) {
         }
         if (have_ctrl) {
             ctrl_t c = ctrlq[c_tail % CTRL_N];
-            if (c.type == C_PRESENT) { platform_present(); InterlockedIncrement(&frames_done); { void vi_gp_frame_done(void); vi_gp_frame_done(); } sig_service(); }
+            if (c.type == C_PRESENT) { platform_present(); InterlockedIncrement(&frames_done); { void vi_gp_frame_done(void); vi_gp_frame_done(); } sig_service(); last_pres_us = host_now_us(); }
             else { c.fn(c.arg); if (c.done) InterlockedExchange(c.done, 1); }
             __atomic_store_n(&c_tail, c_tail + 1, __ATOMIC_RELEASE);
             continue;
+        }
+        {
+            extern int platform_interp_active(void);
+            extern int platform_target_fps(void);
+            if (platform_interp_active()) {
+                int tfps = platform_target_fps();
+                uint64_t want_us = tfps > 0 ? (1000000ULL / (uint64_t)tfps) : 1000ULL;
+                uint64_t now = host_now_us();
+                if (now >= last_pres_us + want_us) {
+                    uint64_t t0 = gxr_last_xfb_us(), dt = gxr_xfb_dt_us();
+                    float alpha = (dt > 0 && now > t0) ? (float)(now - t0) / (float)dt : 0.5f;
+                    if (alpha < 0.05f) alpha = 0.05f;
+                    if (alpha > 0.95f) alpha = 0.95f;
+                    platform_present_interp(alpha);
+                    last_pres_us = host_now_us();
+                    continue;
+                }
+            }
         }
         for (int i = 0; i < 400; i++) { YieldProcessor(); if (ring_head != tail || c_head != c_tail || mb_state) break; }
         if (ring_head != tail || c_head != c_tail || mb_state) continue;

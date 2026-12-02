@@ -2,6 +2,7 @@
 #ifndef PBR_HLE_H
 #define PBR_HLE_H
 #include <stdint.h>
+#include <stdio.h>
 #include "ppc.h"
 
 #ifdef __cplusplus
@@ -46,6 +47,12 @@ extern const char* g_files_root;
 void ppc_stub(ppc_ctx* c, const char* name);
 void hle_log(const char* fmt, ...);
 void hle_log_flush(void);
+/* Entrées/sorties Unicode (UTF-8 -> Win32 Wide, repli CP_ACP) : évite tout échec sur les dossiers accentués ou non-latins. */
+FILE* pbr_fopen(const char* path, const char* mode);
+int pbr_mkdir(const char* path);
+int pbr_file_info(const char* path, int* is_dir, uint32_t* size_low);
+int pbr_remove_file(const char* path);
+int pbr_remove_dir(const char* path);
 /* Drapeau d'environnement lu une seule fois (getenv de la CRT est lent : ~33 % du fil CPU quand il était appelé dans les boucles chaudes). */
 #define PBR_ENVF(name) __extension__({ static int envf_ = -1; if (envf_ < 0) envf_ = getenv(name) != NULL; envf_; })
 

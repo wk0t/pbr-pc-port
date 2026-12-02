@@ -372,6 +372,107 @@ class Tests(unittest.TestCase):
         self.assertIn("--ds-save", cmd)
         self.assertIn(r"C:\Mes Sauvegardes\diamant.sav", cmd)
 
+    def test_v14_settings_and_presets(self):
+        path = os.path.join(self.t, "pbr-settings.cfg")
+        with mock.patch.object(core, "SETTINGS", path):
+            st = core.load_settings()
+            st.update(msaa=4, fpscap=144, framegen=2, ssao=2, tonemap=1, vibrance=125, crt=1, rumble=0, upscale=5, aa=3, fps=2)
+            core.save_settings(st)
+            st2 = core.load_settings()
+            for k in ("msaa", "fpscap", "framegen", "ssao", "tonemap", "vibrance", "crt", "rumble", "upscale", "aa", "fps"):
+                self.assertEqual(st2[k], st[k])
+        for name, pre in core.GRAPHICS_PRESETS.items():
+            for k in pre:
+                self.assertIn(k, core.DEFAULT_SETTINGS, f"preset {name} unknown key {k}")
+
+    def test_mod_packs_list_toggle_install(self):
+        import zipfile
+        mroot = os.path.join(self.t, "mods")
+        src_otr = os.path.join(self.t, "hd_pack.otr")
+        with zipfile.ZipFile(src_otr, "w") as z:
+            z.writestr("textures/tex1_64x64_1234567890abcdef_6.png", b"\x89PNGfake")
+            z.writestr("textures/tex1_32x32_abcdef0123456789_14.png", b"\x89PNGfake2")
+            z.writestr("readme.txt", b"info")
+        src_dir = os.path.join(self.t, "ui_pack")
+        os.makedirs(src_dir)
+        with open(os.path.join(src_dir, "tex1_16x16_1111111111111111_6.png"), "wb") as f:
+            f.write(b"\x89PNG")
+        cfg = dict(core.DEFAULT_CONFIG, mods_dir=mroot)
+        p1 = core.install_mod_pack(src_otr, cfg)
+        p2 = core.install_mod_pack(src_dir, cfg)
+        packs = core.list_mod_packs(cfg)
+        by_name = {x["name"]: x for x in packs}
+        self.assertEqual(by_name["hd_pack.otr"]["textures"], 2)
+        self.assertEqual(by_name["hd_pack.otr"]["kind"], "OTR")
+        self.assertTrue(by_name["hd_pack.otr"]["enabled"])
+        self.assertEqual(by_name["ui_pack"]["textures"], 1)
+        dis = core.toggle_mod_pack(p1)
+        self.assertTrue(dis.endswith(".disabled"))
+        packs2 = {x["name"]: x for x in core.list_mod_packs(cfg)}
+        self.assertFalse(packs2["hd_pack.otr"]["enabled"])
+        en = core.toggle_mod_pack(dis)
+        self.assertEqual(en, p1)
+        self.assertTrue(os.path.isdir(p2))
+
+    def test_inspect_ds_save_dp_pt_hgss(self):
+        import struct
+
+        def make_dp_pt(gen_sz, sto_sz, tid, party_off, party_cnt, game_code, slot=0):
+            buf = bytearray(0x80000)
+            goff = 0x40000 if slot else 0
+            soff = goff + gen_sz
+            tr_off = 0x68 if gen_sz == 0xCF2C else 0x64
+            struct.pack_into("<H", buf, goff + tr_off + 0x10, tid)
+            buf[goff + tr_off + 0x1C] = game_code
+            struct.pack_into("<I", buf, goff + party_off, party_cnt)
+            # 2 box pokemon
+            struct.pack_into("<I", buf, soff + 4, 0x11223344)
+            struct.pack_into("<I", buf, soff + 4 + 0x88, 0x55667788)
+            for off, sz in ((goff, gen_sz), (soff, sto_sz)):
+                ftr = off + sz - 0x14
+                struct.pack_into("<IIII", buf, ftr, 1, 7, sz, 0x20060623)
+                struct.pack_into("<H", buf, ftr + 0x12, core._ds_crc16(buf[off:ftr]))
+            return bytes(buf)
+
+        def make_hgss(tid, party_cnt, game_code):
+            buf = bytearray(0x80000)
+            struct.pack_into("<H", buf, 0x64 + 0x10, tid)
+            buf[0x64 + 0x1C] = game_code
+            struct.pack_into("<I", buf, 0x94, party_cnt)
+            struct.pack_into("<I", buf, 0xF700, 0xABCDEF01)
+            for off, sz in ((0x00000, 0xF628), (0x0F700, 0x12310)):
+                ftr = off + sz - 0x10
+                struct.pack_into("<II", buf, ftr, 5, sz)
+                struct.pack_into("<H", buf, ftr + 0x0E, core._ds_crc16(buf[off:ftr]))
+            return bytes(buf)
+
+        p_dp = os.path.join(self.t, "dp.sav")
+        with open(p_dp, "wb") as f:
+            f.write(make_dp_pt(0xC100, 0x121E0, 12345, 0x94, 3, 11, slot=1))
+        r = core.inspect_ds_save(p_dp)
+        self.assertTrue(r["ok"])
+        self.assertEqual((r["game"], r["slot"], r["trainer_id"], r["party"], r["boxes"]), ("Pokémon Perle", "B", 12345, 3, 2))
+
+        p_pt = os.path.join(self.t, "pt.sav")
+        with open(p_pt, "wb") as f:
+            f.write(make_dp_pt(0xCF2C, 0x121E4, 54321, 0x9C, 6, 12, slot=0))
+        r = core.inspect_ds_save(p_pt)
+        self.assertTrue(r["ok"])
+        self.assertEqual((r["game"], r["slot"], r["trainer_id"], r["party"], r["boxes"]), ("Pokémon Platine", "A", 54321, 6, 2))
+
+        p_hg = os.path.join(self.t, "hg.sav")
+        with open(p_hg, "wb") as f:
+            f.write(make_hgss(7777, 4, 8))
+        r = core.inspect_ds_save(p_hg)
+        self.assertTrue(r["ok"])
+        self.assertEqual((r["game"], r["slot"], r["trainer_id"], r["party"], r["boxes"]), ("Pokémon Argent SoulSilver", "A", 7777, 4, 1))
+
+        self.assertFalse(core.inspect_ds_save(os.path.join(self.t, "missing.sav"))["ok"])
+
+    def test_local_lan_ip(self):
+        ip = core.local_lan_ip()
+        self.assertEqual(len(ip.split(".")), 4)
+
 
 if __name__ == "__main__":
     unittest.main()

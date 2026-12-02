@@ -13,7 +13,10 @@
 #define GL_R8 0x8229
 #define GL_RED 0x1903
 
-Settings g_set = { 1, 0, 0, 1, 100, 0, 0, 1, 0, 0, 2, 3, 1, 0, 0, 0, 0, 0, 0, 100, 100, 100, 100, 0, 0 };
+Settings g_set = {
+    1, 0, 0, 1, 100, 0, 0, 1, 0, 0, 2, 3, 1, 0, 0, 0, 0, 0, 0, 100, 100, 100, 100, 0, 0,
+    0, 60, 0, 0, 0, 100, 0, 1
+};
 int g_paused;
 volatile int g_bg_paused;
 int g_menu_open;
@@ -26,6 +29,7 @@ void platform_request_screenshot(void);
 void platform_window_size(int* w, int* h);
 int input_pad0_raw(unsigned short* buttons);
 void gxr_request_quality(int scale, int aniso);
+void gxr_request_msaa(int samples);
 void gxr_force_redraw(void);
 void gxr_invalidate_state(void);
 void sched_quit(void);
@@ -33,7 +37,7 @@ void sched_quit(void);
 #define SETTINGS_FILE "pbr-settings.cfg"
 
 void settings_load(void) {
-    FILE* f = fopen(SETTINGS_FILE, "r");
+    FILE* f = pbr_fopen(SETTINGS_FILE, "r");
     if (!f) return;
     char line[128];
     while (fgets(line, sizeof line, f)) {
@@ -47,10 +51,10 @@ void settings_load(void) {
         else if (!strcmp(line, "limit60")) g_set.limit60 = v != 0;
         else if (!strcmp(line, "volume")) g_set.volume = v < 0 ? 0 : v > 100 ? 100 : v;
         else if (!strcmp(line, "mute")) g_set.mute = v != 0;
-        else if (!strcmp(line, "fps")) g_set.show_fps = v != 0;
+        else if (!strcmp(line, "fps")) g_set.show_fps = v < 0 ? 0 : v > 2 ? 2 : v;
         else if (!strcmp(line, "reverb")) g_set.reverb = v != 0;
         else if (!strcmp(line, "widescreen")) g_set.widescreen = v != 0;
-        else if (!strcmp(line, "upscale")) g_set.upscale = v < 0 ? 0 : v > 2 ? 2 : v;
+        else if (!strcmp(line, "upscale")) g_set.upscale = v < 0 ? 0 : v > 5 ? 5 : v;
         else if (!strcmp(line, "sharp")) g_set.sharp = v < 0 ? 0 : v > 4 ? 4 : v;
         else if (!strcmp(line, "language")) g_set.language = v < 1 ? 1 : v > 6 ? 6 : v;
         else if (!strcmp(line, "soundmode")) g_set.soundmode = v < 0 ? 0 : v > 2 ? 2 : v;
@@ -64,17 +68,26 @@ void settings_load(void) {
         else if (!strcmp(line, "satur")) g_set.satur = v < 0 ? 0 : v > 200 ? 200 : v;
         else if (!strcmp(line, "gamma")) g_set.gamma = v < 50 ? 50 : v > 200 ? 200 : v;
         else if (!strcmp(line, "pixfilter")) g_set.pixfilter = v != 0;
-        else if (!strcmp(line, "aa")) g_set.aa = v < 0 ? 0 : v > 2 ? 2 : v;
+        else if (!strcmp(line, "aa")) g_set.aa = v < 0 ? 0 : v > 3 ? 3 : v;
+        else if (!strcmp(line, "msaa")) g_set.msaa = (v == 2 || v == 4 || v == 8) ? v : 0;
+        else if (!strcmp(line, "fpscap")) g_set.fpscap = (v == -1 || v == 0 || v == 60 || v == 90 || v == 120 || v == 144 || v == 165 || v == 240) ? v : 60;
+        else if (!strcmp(line, "framegen")) g_set.framegen = v < 0 ? 0 : v > 2 ? 2 : v;
+        else if (!strcmp(line, "ssao")) g_set.ssao = v < 0 ? 0 : v > 2 ? 2 : v;
+        else if (!strcmp(line, "tonemap")) g_set.tonemap = v < 0 ? 0 : v > 3 ? 3 : v;
+        else if (!strcmp(line, "vibrance")) g_set.vibrance = v < 0 ? 0 : v > 200 ? 200 : v;
+        else if (!strcmp(line, "crt")) g_set.crt = v < 0 ? 0 : v > 2 ? 2 : v;
+        else if (!strcmp(line, "rumble")) g_set.rumble = v != 0;
         else if (!strcmp(line, "clock")) { long long c = strtoll(eq + 1, NULL, 10); g_set.clock = (c >= 200001010000LL && c <= 203512312359LL) ? c : 0; }
     }
     fclose(f);
 }
 
 void settings_save(void) {
-    FILE* f = fopen(SETTINGS_FILE, "w");
+    FILE* f = pbr_fopen(SETTINGS_FILE, "w");
     if (!f) return;
     fprintf(f, "scale=%d\naniso=%d\nfullscreen=%d\nlimit60=%d\nvolume=%d\nmute=%d\nfps=%d\nreverb=%d\nwidescreen=%d\nupscale=%d\nsharp=%d\nlanguage=%d\nsoundmode=%d\nclock=%lld\nvsync=%d\naspect=%d\noscursor=%d\npriority=%d\nbgpause=%d\n", g_set.scale, g_set.aniso, g_set.fullscreen, g_set.limit60, g_set.volume, g_set.mute, g_set.show_fps, g_set.reverb, g_set.widescreen, g_set.upscale, g_set.sharp, g_set.language, g_set.soundmode, g_set.clock, g_set.vsync, g_set.aspect, g_set.oscursor, g_set.priority, g_set.bgpause);
     fprintf(f, "bright=%d\ncontrast=%d\nsatur=%d\ngamma=%d\npixfilter=%d\naa=%d\n", g_set.bright, g_set.contrast, g_set.satur, g_set.gamma, g_set.pixfilter, g_set.aa);
+    fprintf(f, "msaa=%d\nfpscap=%d\nframegen=%d\nssao=%d\ntonemap=%d\nvibrance=%d\ncrt=%d\nrumble=%d\n", g_set.msaa, g_set.fpscap, g_set.framegen, g_set.ssao, g_set.tonemap, g_set.vibrance, g_set.crt, g_set.rumble);
     fclose(f);
 }
 
@@ -86,8 +99,11 @@ static void settings_apply(int startup) {
     g_reverb = g_set.reverb && !getenv("PBR_NOREVERB");
     { extern void gxr_set_upscale(int mode, int sharp); gxr_set_upscale(g_set.upscale, g_set.sharp); }
     SetPriorityClass(GetCurrentProcess(), g_set.priority ? HIGH_PRIORITY_CLASS : NORMAL_PRIORITY_CLASS);
-    if (!startup) {
+    if (startup) {
+        gxr_set_msaa(g_set.msaa);
+    } else {
         gxr_request_quality(g_set.scale, g_set.aniso);
+        gxr_request_msaa(g_set.msaa);
         platform_request_fullscreen(g_set.fullscreen);
         gxr_invalidate_state();   /* rebinding des textures (mise à l'échelle nette) et état GL après changement */
     }
@@ -198,36 +214,41 @@ enum { S_RENDU, S_AFFICHAGE, S_IMAGE, S_SON, S_CONSOLE, S_SYSTEME, S_ACTIONS, S_
 typedef struct { const char* label; int kind; int section; } Item;
 /* Indices utilisés par value_text/change/activate. */
 enum {
-    I_SCALE, I_ANISO, I_UPSCALE, I_SHARP, I_PIXF, I_AA,
-    I_FULL, I_ASPECT, I_VSYNC, I_WIDE, I_OSCUR, I_LIMIT, I_FPS,
-    I_BRIGHT, I_CONTRAST, I_SATUR, I_GAMMA,
+    I_SCALE, I_MSAA, I_ANISO, I_UPSCALE, I_SHARP, I_PIXF, I_AA, I_SSAO,
+    I_FULL, I_ASPECT, I_VSYNC, I_WIDE, I_OSCUR, I_FPSCAP, I_FRAMEGEN, I_LIMIT, I_FPS,
+    I_BRIGHT, I_CONTRAST, I_SATUR, I_VIBRANCE, I_GAMMA, I_TONEMAP, I_CRT,
     I_VOL, I_MUTE, I_REV, I_SND,
     I_LANG, I_CLOCK,
-    I_PRIO, I_BGPAUSE,
+    I_RUMBLE, I_PRIO, I_BGPAUSE,
     A_CAPTURE, A_HELP, A_DEFAULTS, A_RESUME, A_QUIT,
     NITEMS
 };
 static const char* const section_names[S_NB] = { "Rendu", "Affichage", "Image", "Son", "Console Wii", "Système", "Actions" };
 static const Item items[] = {
-    { "Résolution interne", K_CHOICE, S_RENDU }, { "Filtrage anisotrope", K_CHOICE, S_RENDU }, { "Mise à l'échelle", K_CHOICE, S_RENDU },
-    { "Netteté (FSR / NIS)", K_CHOICE, S_RENDU }, { "Mise à l'échelle nette (pixels nets)", K_CHOICE, S_RENDU },
-    { "Antialiasage (FXAA, post-traitement)", K_CHOICE, S_RENDU },
+    { "Résolution interne", K_CHOICE, S_RENDU }, { "MSAA matériel (EFB 3D)", K_CHOICE, S_RENDU },
+    { "Filtrage anisotrope", K_CHOICE, S_RENDU }, { "Mise à l'échelle (Upscaler)", K_CHOICE, S_RENDU },
+    { "Netteté (FSR / NIS / CAS / TSR)", K_CHOICE, S_RENDU }, { "Mise à l'échelle nette (pixels nets)", K_CHOICE, S_RENDU },
+    { "Antialiasage (post-traitement)", K_CHOICE, S_RENDU }, { "Occlusion ambiante (SSAO)", K_CHOICE, S_RENDU },
     { "Plein écran", K_CHOICE, S_AFFICHAGE }, { "Format d'affichage", K_CHOICE, S_AFFICHAGE }, { "Synchronisation verticale", K_CHOICE, S_AFFICHAGE },
-    { "Écran large (16:9)", K_CHOICE, S_AFFICHAGE }, { "Curseur Windows visible", K_CHOICE, S_AFFICHAGE }, { "Limiter à 60 images/s", K_CHOICE, S_AFFICHAGE },
-    { "Compteur d'images", K_CHOICE, S_AFFICHAGE },
-    { "Luminosité", K_CHOICE, S_IMAGE }, { "Contraste", K_CHOICE, S_IMAGE }, { "Saturation", K_CHOICE, S_IMAGE }, { "Gamma", K_CHOICE, S_IMAGE },
+    { "Écran large (16:9)", K_CHOICE, S_AFFICHAGE }, { "Curseur Windows visible", K_CHOICE, S_AFFICHAGE },
+    { "Cadence d'affichage cible", K_CHOICE, S_AFFICHAGE }, { "Fluidité > 60 i/s (Flux optique)", K_CHOICE, S_AFFICHAGE },
+    { "Limiter la logique à 60 Hz", K_CHOICE, S_AFFICHAGE }, { "Compteur / HUD performances", K_CHOICE, S_AFFICHAGE },
+    { "Luminosité", K_CHOICE, S_IMAGE }, { "Contraste", K_CHOICE, S_IMAGE }, { "Saturation", K_CHOICE, S_IMAGE },
+    { "Vibrance", K_CHOICE, S_IMAGE }, { "Gamma", K_CHOICE, S_IMAGE }, { "Tone mapping", K_CHOICE, S_IMAGE }, { "Filtre rétro CRT", K_CHOICE, S_IMAGE },
     { "Volume", K_CHOICE, S_SON }, { "Son coupé", K_CHOICE, S_SON }, { "Réverbération audio", K_CHOICE, S_SON }, { "Son de la console", K_CHOICE, S_SON },
     { "Langue de la console", K_CHOICE, S_CONSOLE }, { "Date de la console", K_CHOICE, S_CONSOLE },
-    { "Priorité haute", K_CHOICE, S_SYSTEME }, { "Pause hors de la fenêtre", K_CHOICE, S_SYSTEME },
-    { "Capture d'écran", K_ACTION, S_ACTIONS }, { "Commandes", K_ACTION, S_ACTIONS }, { "Réglages par défaut", K_ACTION, S_ACTIONS },
+    { "Vibrations manette (XInput)", K_CHOICE, S_SYSTEME }, { "Priorité haute", K_CHOICE, S_SYSTEME }, { "Pause hors de la fenêtre", K_CHOICE, S_SYSTEME },
+    { "Capture d'écran (PNG)", K_ACTION, S_ACTIONS }, { "Commandes", K_ACTION, S_ACTIONS }, { "Réglages par défaut", K_ACTION, S_ACTIONS },
     { "Reprendre la partie", K_ACTION, S_ACTIONS }, { "Quitter le jeu", K_ACTION, S_ACTIONS },
 };
 static int sel, show_help, top;   /* top : première ligne affichée (défilement) */
 static const int scales[] = { 1, 2, 3, 4, 5, 6, 8 };
+static const int msaas[] = { 0, 2, 4, 8 };
 static const int anisos[] = { 0, 2, 4, 8, 16 };
+static const int fpscaps[] = { 60, 90, 120, 144, 165, 240, 0, -1 };
 
 /* Table de disposition : lignes d'en-tête de section + lignes de réglages, dans l'ordre. */
-static int lay_kind[64], lay_item[64], lay_n;
+static int lay_kind[96], lay_item[96], lay_n;
 static void layout_build(void) {
     lay_n = 0;
     int last = -1;
@@ -252,22 +273,29 @@ static int wrap_step(int v, int lo, int hi, int dir) { v += dir * 5; if (v > hi)
 static void value_text(int i, char* out, size_t n) {
     switch (i) {
     case I_SCALE: snprintf(out, n, "%dx  (%dx%d)", g_set.scale, 640 * g_set.scale, 528 * g_set.scale); break;
+    case I_MSAA: if (g_set.msaa) snprintf(out, n, "%dx MSAA", g_set.msaa); else snprintf(out, n, "Désactivé"); break;
     case I_ANISO: if (g_set.aniso) snprintf(out, n, "%dx", g_set.aniso); else snprintf(out, n, "Désactivé"); break;
-    case I_UPSCALE: { static const char* nm[3] = { "Bilinéaire", "AMD FSR 1", "NVIDIA NIS" }; snprintf(out, n, "%s", nm[g_set.upscale]); } break;
+    case I_UPSCALE: { static const char* nm[6] = { "Bilinéaire", "AMD FSR 1", "NVIDIA NIS", "AMD CAS", "Qualcomm SGSR", "Temporal TSR" }; snprintf(out, n, "%s", nm[g_set.upscale]); } break;
     case I_SHARP: { static const char* nm[5] = { "Maximale", "Forte", "Moyenne", "Faible", "Minimale" }; snprintf(out, n, "%s", nm[g_set.sharp]); } break;
     case I_PIXF: snprintf(out, n, "%s", g_set.pixfilter ? "Oui" : "Non"); break;
-    case I_AA: { static const char* nm[3] = { "Désactivé", "Activé", "Fort" }; snprintf(out, n, "%s", nm[g_set.aa]); } break;
+    case I_AA: { static const char* nm[4] = { "Désactivé", "FXAA", "FXAA fort", "SMAA" }; snprintf(out, n, "%s", nm[g_set.aa]); } break;
+    case I_SSAO: { static const char* nm[3] = { "Désactivé", "Subtil", "Moyen" }; snprintf(out, n, "%s", nm[g_set.ssao]); } break;
     case I_FULL: snprintf(out, n, "%s", g_set.fullscreen ? "Oui" : "Non"); break;
     case I_ASPECT: { static const char* nm[3] = { "Format conservé", "Étiré", "Pixels entiers" }; snprintf(out, n, "%s", nm[g_set.aspect]); } break;
     case I_VSYNC: snprintf(out, n, "%s", g_set.vsync ? "Oui" : "Non"); break;
     case I_WIDE: snprintf(out, n, "%s%s", g_set.widescreen ? "Oui" : "Non", g_set.widescreen != g_widescreen ? " (au prochain lancement)" : ""); break;   /* le jeu ne lit le format qu'au démarrage */
     case I_OSCUR: snprintf(out, n, "%s", g_set.oscursor ? "Oui" : "Non"); break;
-    case I_LIMIT: snprintf(out, n, "%s", g_set.limit60 ? "Oui" : "Non (cadence libre)"); break;
-    case I_FPS: snprintf(out, n, "%s", g_set.show_fps ? "Oui" : "Non"); break;
+    case I_FPSCAP: if (g_set.fpscap < 0) snprintf(out, n, "Illimité"); else if (g_set.fpscap == 0) snprintf(out, n, "Auto (écran)"); else snprintf(out, n, "%d i/s", g_set.fpscap); break;
+    case I_FRAMEGEN: { static const char* nm[3] = { "Désactivé", "Standard", "Haute qualité" }; snprintf(out, n, "%s", nm[g_set.framegen]); } break;
+    case I_LIMIT: snprintf(out, n, "%s", g_set.limit60 ? "Oui (60 Hz)" : "Non (jeu accéléré)"); break;
+    case I_FPS: { static const char* nm[3] = { "Masqué", "Compact", "Télémétrie complète" }; snprintf(out, n, "%s", nm[g_set.show_fps]); } break;
     case I_BRIGHT: snprintf(out, n, "%d %%", g_set.bright); break;
     case I_CONTRAST: snprintf(out, n, "%d %%", g_set.contrast); break;
     case I_SATUR: snprintf(out, n, "%d %%", g_set.satur); break;
+    case I_VIBRANCE: snprintf(out, n, "%d %%", g_set.vibrance); break;
     case I_GAMMA: snprintf(out, n, "%d %%", g_set.gamma); break;
+    case I_TONEMAP: { static const char* nm[4] = { "Désactivé", "ACES Filmic", "Reinhard HDR", "Pokétopia vif" }; snprintf(out, n, "%s", nm[g_set.tonemap]); } break;
+    case I_CRT: { static const char* nm[3] = { "Désactivé", "Scanlines", "CRT complet" }; snprintf(out, n, "%s", nm[g_set.crt]); } break;
     case I_VOL: snprintf(out, n, "%d %%", g_set.volume); break;
     case I_MUTE: snprintf(out, n, "%s", g_set.mute ? "Oui" : "Non"); break;
     case I_REV: snprintf(out, n, "%s", g_set.reverb ? "Oui" : "Non (moins de CPU)"); break;
@@ -276,6 +304,7 @@ static void value_text(int i, char* out, size_t n) {
                snprintf(out, n, "%s%s", nm[g_set.language], g_set.language != g_sys_language ? " (au prochain lancement)" : ""); } break;
     case I_CLOCK: if (!g_set.clock) snprintf(out, n, "Horloge du PC");
              else { long long c = g_set.clock; snprintf(out, n, "%02d/%02d/%04d %02d:%02d (lanceur)", (int)(c / 10000 % 100), (int)(c / 1000000 % 100), (int)(c / 100000000), (int)(c / 100 % 100), (int)(c % 100));   /* JJ/MM/AAAA HH:MM */ } break;
+    case I_RUMBLE: snprintf(out, n, "%s", g_set.rumble ? "Oui" : "Non"); break;
     case I_PRIO: snprintf(out, n, "%s", g_set.priority ? "Oui" : "Non"); break;
     case I_BGPAUSE: snprintf(out, n, "%s", g_set.bgpause ? "Oui" : "Non"); break;
     default: out[0] = 0;
@@ -290,28 +319,36 @@ static void change(int i, int dir) {
     int k;
     switch (i) {
     case I_SCALE: for (k = 0; k < 7 && scales[k] != g_set.scale; k++); k = (k + dir + 7) % 7; g_set.scale = scales[k]; break;
+    case I_MSAA: for (k = 0; k < 4 && msaas[k] != g_set.msaa; k++); k = (k + dir + 4) % 4; g_set.msaa = msaas[k]; break;
     case I_ANISO: for (k = 0; k < 5 && anisos[k] != g_set.aniso; k++); k = (k + dir + 5) % 5; g_set.aniso = anisos[k]; break;
-    case I_UPSCALE: g_set.upscale = (g_set.upscale + (dir < 0 ? 2 : 1)) % 3; break;
+    case I_UPSCALE: g_set.upscale = (g_set.upscale + (dir < 0 ? 5 : 1)) % 6; break;
     case I_SHARP: g_set.sharp = (g_set.sharp + (dir < 0 ? 4 : 1)) % 5; break;
     case I_PIXF: g_set.pixfilter = !g_set.pixfilter; break;
-    case I_AA: g_set.aa = (g_set.aa + (dir < 0 ? 2 : 1)) % 3; break;
+    case I_AA: g_set.aa = (g_set.aa + (dir < 0 ? 3 : 1)) % 4; break;
+    case I_SSAO: g_set.ssao = (g_set.ssao + (dir < 0 ? 2 : 1)) % 3; break;
     case I_FULL: g_set.fullscreen = !g_set.fullscreen; break;
     case I_ASPECT: g_set.aspect = (g_set.aspect + (dir < 0 ? 2 : 1)) % 3; break;
     case I_VSYNC: g_set.vsync = !g_set.vsync; break;
     case I_WIDE: g_set.widescreen = !g_set.widescreen; break;
     case I_OSCUR: g_set.oscursor = !g_set.oscursor; break;
+    case I_FPSCAP: for (k = 0; k < 8 && fpscaps[k] != g_set.fpscap; k++); k = (k + dir + 8) % 8; g_set.fpscap = fpscaps[k]; break;
+    case I_FRAMEGEN: g_set.framegen = (g_set.framegen + (dir < 0 ? 2 : 1)) % 3; break;
     case I_LIMIT: g_set.limit60 = !g_set.limit60; break;
-    case I_FPS: g_set.show_fps = !g_set.show_fps; break;
+    case I_FPS: g_set.show_fps = (g_set.show_fps + (dir < 0 ? 2 : 1)) % 3; break;
     case I_BRIGHT: g_set.bright = wrap_step(g_set.bright, 50, 150, dir); break;
     case I_CONTRAST: g_set.contrast = wrap_step(g_set.contrast, 50, 150, dir); break;
     case I_SATUR: g_set.satur = wrap_step(g_set.satur, 0, 200, dir); break;
+    case I_VIBRANCE: g_set.vibrance = wrap_step(g_set.vibrance, 0, 200, dir); break;
     case I_GAMMA: g_set.gamma = wrap_step(g_set.gamma, 50, 200, dir); break;
+    case I_TONEMAP: g_set.tonemap = (g_set.tonemap + (dir < 0 ? 3 : 1)) % 4; break;
+    case I_CRT: g_set.crt = (g_set.crt + (dir < 0 ? 2 : 1)) % 3; break;
     case I_VOL: g_set.volume += dir * 10; if (g_set.volume < 0) g_set.volume = 0; if (g_set.volume > 100) g_set.volume = 100; break;
     case I_MUTE: g_set.mute = !g_set.mute; break;
     case I_REV: g_set.reverb = !g_set.reverb; break;
     case I_SND: g_set.soundmode = (g_set.soundmode + (dir < 0 ? 2 : 1)) % 3; break;
     case I_LANG: g_set.language = (g_set.language - 1 + (dir < 0 ? 5 : 1)) % 6 + 1; break;   /* 1 à 6 (le japonais n'existe pas sur ce disque) */
     case I_CLOCK: g_set.clock = 0; break;   /* une date fixée se règle dans le lanceur ; ici : revenir à l'horloge du PC */
+    case I_RUMBLE: g_set.rumble = !g_set.rumble; break;
     case I_PRIO: g_set.priority = !g_set.priority; break;
     case I_BGPAUSE: g_set.bgpause = !g_set.bgpause; break;
     default: return;
@@ -325,7 +362,7 @@ static void activate(int i, int dir) {
     switch (i) {
     case A_CAPTURE: close_menu(); platform_request_screenshot(); break;
     case A_HELP: show_help = !show_help; break;
-    case A_DEFAULTS: { Settings d = { 1, 0, 0, 1, 100, 0, 0, 1, 0, 0, 2, 3, 1, 0, 0, 0, 0, 0, 0, 100, 100, 100, 100, 0, 0 }; d.show_fps = g_set.show_fps; d.language = g_set.language; d.clock = g_set.clock; g_set = d; settings_apply(0); settings_save(); } break;   /* la langue et la date de la console sont conservées */
+    case A_DEFAULTS: { Settings d = { 1, 0, 0, 1, 100, 0, 0, 1, 0, 0, 2, 3, 1, 0, 0, 0, 0, 0, 0, 100, 100, 100, 100, 0, 0, 0, 60, 0, 0, 0, 100, 0, 1 }; d.show_fps = g_set.show_fps; d.language = g_set.language; d.clock = g_set.clock; g_set = d; settings_apply(0); settings_save(); } break;   /* la langue et la date de la console sont conservées */
     case A_RESUME: close_menu(); break;
     case A_QUIT: close_menu(); sched_quit(); break;
     }
@@ -427,11 +464,12 @@ static void draw_menu(float sc, float ox, float oy, int w, int h) {
             "Clavier : Entrée / Espace = A,  Retour arrière / X = B",
             "Flèches ou ZQSD = croix,  1 / 2,  + / - (ou P / M)",
             "Échap ou Tab = HOME,  F11 ou Alt+Entrée = plein écran",
-            "Manettes 1 à 4 (XInput ou DirectInput : toute manette Windows) = joueurs 1 à 4",
+            "F2 = avance rapide 2x,  F3 = HUD performances,  F12 = capture PNG",
+            "Manettes 1 à 4 (XInput + vibrations, ou DirectInput : toute manette Windows)",
             "Mapping des boutons personnalisable : pbr-padmap.cfg (onglet Manettes du lanceur)",
             "Menu : F1, ou Retour + Démarrer sur la manette 1 (selon le mapping)",
             "Cliquez ou appuyez sur Échap pour fermer cette aide." };
-        for (int i = 0; i < 9; i++) text(PX0 + 40, 130.0f + i * 48.0f, lines[i], 20, i == 8 ? 0x8B90A0FF : 0xE8EAF0FF);
+        for (int i = 0; i < 10; i++) text(PX0 + 40, 126.0f + i * 44.0f, lines[i], 19, i == 9 ? 0x8B90A0FF : 0xE8EAF0FF);
     }
 }
 
@@ -468,10 +506,15 @@ void menu_present(int w, int h) {
         if (!any) g_input_blocked = 0;
     }
     int fps_on = g_set.show_fps && !g_paused;
-    static unsigned long long t0; static int frames; static int fps_shown; unsigned long long now = host_now_us();
+    static unsigned long long t0; static int frames; static int fps_shown; static float ft_ms; unsigned long long now = host_now_us();
     frames++;
-    if (now - t0 >= 1000000) { fps_shown = (int)((unsigned long long)frames * 1000000ull / (now - t0) + 0); frames = 0; t0 = now; }
-    if (!g_menu_open && !fps_on && !g_bg_paused) return;
+    if (now - t0 >= 500000) {
+        double dt = (double)(now - t0);
+        fps_shown = (int)((double)frames * 1000000.0 / dt + 0.5);
+        ft_ms = frames > 0 ? (float)(dt / (1000.0 * (double)frames)) : 0.0f;
+        frames = 0; t0 = now;
+    }
+    if (!g_menu_open && !fps_on && !g_bg_paused && !g_fastfwd) return;
 
     if (!ui_ready) ui_init();
     float sc = (float)w / 1280.0f; if ((float)h / 720.0f < sc) sc = (float)h / 720.0f;
@@ -480,7 +523,29 @@ void menu_present(int w, int h) {
     vn = 0;
     if (g_menu_open) { if (!lay_n) layout_build(); ensure_visible(); draw_menu(sc, ox, oy, w, h); }
     if (g_bg_paused && !g_menu_open) { const char* m = "Pause : cliquez dans la fenêtre pour reprendre"; float tw = text_w(m, 26); rect(640 - tw / 2 - 20, 330, tw + 40, 52, 0x000000C0); text(640 - tw / 2, 342, m, 26, 0xFFCB05FF); }   /* pause hors de la fenêtre (réglage) : pas un gel */
-    if (fps_on) { char b[32]; snprintf(b, sizeof b, "%d i/s", fps_shown); rect(8, 8, text_w(b, 24) + 20, 36, 0x000000B0); text(18, 12, b, 24, 0x7BD88FFF); }
+    if (fps_on == 1) {
+        char b[48];
+        if (g_fastfwd) snprintf(b, sizeof b, "%d i/s  [2x]", fps_shown);
+        else snprintf(b, sizeof b, "%d i/s", fps_shown);
+        rect(8, 8, text_w(b, 22) + 20, 34, 0x0D111ACC);
+        rect(8, 8, 3, 34, 0x7BD88FFF);
+        text(18, 12, b, 22, 0x7BD88FFF);
+    } else if (fps_on >= 2) {
+        static const char* const up_nm[6] = { "Bilin", "FSR1", "NIS", "CAS", "SGSR", "TSR" };
+        static const char* const aa_nm[4] = { "Off", "FXAA", "FXAA+", "SMAA" };
+        char l1[96], l2[128];
+        snprintf(l1, sizeof l1, "%d i/s  (%.1f ms)  |  GL %.2f ms%s", fps_shown, ft_ms, gxr_last_draw_ms(), g_fastfwd ? "  [2x]" : "");
+        snprintf(l2, sizeof l2, "%dx (%dx%d)  MSAA %dx  %s  AA %s%s%s", g_set.scale, 640 * g_set.scale, 528 * g_set.scale,
+                 g_set.msaa, up_nm[g_set.upscale], aa_nm[g_set.aa], g_set.ssao ? "  SSAO" : "", g_set.framegen ? "  FG" : "");
+        float bw = text_w(l1, 18); float bw2 = text_w(l2, 15); if (bw2 > bw) bw = bw2;
+        rect(8, 8, bw + 24, 52, 0x0D111AD8);
+        rect(8, 8, 3, 52, 0xFFCB05FF);
+        text(18, 12, l1, 18, 0x7BD88FFF);
+        text(18, 36, l2, 15, 0xC8D2E8FF);
+    } else if (g_fastfwd && !g_menu_open) {
+        rect(8, 8, 72, 30, 0x0D111ACC);
+        text(16, 12, ">> 2x", 18, 0xFFCB05FF);
+    }
     if (!vn) return;
 
     glBindFramebuffer(GL_FRAMEBUFFER, 0);

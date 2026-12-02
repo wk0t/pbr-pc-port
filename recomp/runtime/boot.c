@@ -1,11 +1,66 @@
 /* Chargeur : image DOL -> mémoire Wii, données basses de l'OS, puis __start dans le thread principal. */
 #define _CRT_SECURE_NO_WARNINGS
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <shellapi.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "hle.h"
 #include "gx.h"
 #include "menu.h"
+
+/* Conversions UTF-8 -> UTF-16 avec repli CP_ACP pour ouvrir les fichiers dans tout dossier Windows (accents, CJK, cyrillique...). */
+static int pbr_to_wide(const char* s, wchar_t* out, int cap) {
+    if (!s || !out || cap <= 0) return 0;
+    int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s, -1, out, cap);
+    if (n <= 0) n = MultiByteToWideChar(CP_ACP, 0, s, -1, out, cap);
+    return n > 0;
+}
+FILE* pbr_fopen(const char* path, const char* mode) {
+    wchar_t wp[1024], wm[32];
+    if (!pbr_to_wide(path, wp, 1024) || !pbr_to_wide(mode, wm, 32)) return fopen(path, mode);
+    return _wfopen(wp, wm);
+}
+int pbr_mkdir(const char* path) {
+    wchar_t wp[1024];
+    if (!pbr_to_wide(path, wp, 1024)) return CreateDirectoryA(path, NULL) != 0;
+    return CreateDirectoryW(wp, NULL) != 0;
+}
+int pbr_file_info(const char* path, int* is_dir, uint32_t* size_low) {
+    wchar_t wp[1024];
+    WIN32_FILE_ATTRIBUTE_DATA a;
+    if (!pbr_to_wide(path, wp, 1024)) return 0;
+    if (!GetFileAttributesExW(wp, GetFileExInfoStandard, &a)) return 0;
+    if (is_dir) *is_dir = (a.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+    if (size_low) *size_low = a.nFileSizeLow;
+    return 1;
+}
+int pbr_remove_file(const char* path) {
+    wchar_t wp[1024];
+    return pbr_to_wide(path, wp, 1024) ? (DeleteFileW(wp) != 0) : (DeleteFileA(path) != 0);
+}
+int pbr_remove_dir(const char* path) {
+    wchar_t wp[1024];
+    return pbr_to_wide(path, wp, 1024) ? (RemoveDirectoryW(wp) != 0) : (RemoveDirectoryA(path) != 0);
+}
+
+static void get_utf8_argv(int* argc_io, char*** argv_io) {
+    int wargc = 0;
+    LPWSTR* wargv = CommandLineToArgvW(GetCommandLineW(), &wargc);
+    if (!wargv || wargc <= 0) return;
+    char** uargv = (char**)calloc((size_t)wargc + 1, sizeof(char*));
+    if (!uargv) { LocalFree(wargv); return; }
+    for (int i = 0; i < wargc; i++) {
+        int n = WideCharToMultiByte(CP_UTF8, 0, wargv[i], -1, NULL, 0, NULL, NULL);
+        if (n <= 0) n = 1;
+        uargv[i] = (char*)malloc((size_t)n);
+        if (uargv[i]) WideCharToMultiByte(CP_UTF8, 0, wargv[i], -1, uargv[i], n, NULL, NULL);
+    }
+    LocalFree(wargv);
+    *argc_io = wargc;
+    *argv_io = uargv;
+}
 
 int ppc_rt_init(void);
 void input_set_script(const char* spec);
@@ -15,7 +70,7 @@ uint32_t g_arena_lo;
 static uint32_t be32(const uint8_t* p) { return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3]; }
 
 static int load_dol(const char* path, uint32_t* entry) {
-    FILE* f = fopen(path, "rb");
+    FILE* f = pbr_fopen(path, "rb");
     if (!f) { fprintf(stderr, "DOL introuvable : %s\n", path); return -1; }
     fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
     uint8_t* d = (uint8_t*)malloc((size_t)n);
@@ -306,6 +361,7 @@ static void fatal_box(const wchar_t* title, const wchar_t* text, const char* log
 }
 
 int main(int argc, char** argv) {
+    get_utf8_argv(&argc, &argv);
 #ifdef PPC_TRACE
     AddVectoredExceptionHandler(1, crash_handler);
 #endif
@@ -340,10 +396,19 @@ int main(int argc, char** argv) {
         else if (!strcmp(argv[i], "--hostprof") && i + 1 < argc) i++;
         else if (!strcmp(argv[i], "--auto") && i + 1 < argc) { extern void input_set_auto(const char*); input_set_auto(argv[++i]); }
         else if (!strcmp(argv[i], "--det")) { extern int g_det; g_det = 1; }
-        else if (!strcmp(argv[i], "--upscale") && i + 1 < argc) { extern void gxr_set_upscale(int, int); int u = atoi(argv[++i]); g_set.upscale = u < 0 ? 0 : u > 2 ? 2 : u; gxr_set_upscale(g_set.upscale, g_set.sharp); }   /* 1 = AMD FSR 1, 2 = NVIDIA NIS */
+        else if (!strcmp(argv[i], "--upscale") && i + 1 < argc) { extern void gxr_set_upscale(int, int); int u = atoi(argv[++i]); g_set.upscale = u < 0 ? 0 : u > 5 ? 5 : u; gxr_set_upscale(g_set.upscale, g_set.sharp); }   /* 1 FSR1, 2 NIS, 3 CAS, 4 SGSR, 5 TSR */
         else if (!strcmp(argv[i], "--sharp") && i + 1 < argc) { extern void gxr_set_upscale(int, int); g_set.sharp = atoi(argv[++i]); gxr_set_upscale(g_set.upscale, g_set.sharp); }
         else if (!strcmp(argv[i], "--scale") && i + 1 < argc) { extern void gxr_set_quality(int, int); extern int g_cfg_aniso; g_cfg_scale = atoi(argv[++i]); g_set.scale = g_cfg_scale; gxr_set_quality(g_cfg_scale, g_cfg_aniso); }
         else if (!strcmp(argv[i], "--aniso") && i + 1 < argc) { extern void gxr_set_quality(int, int); g_cfg_aniso = atoi(argv[++i]); g_set.aniso = g_cfg_aniso; gxr_set_quality(g_cfg_scale, g_cfg_aniso); }
+        else if (!strcmp(argv[i], "--msaa") && i + 1 < argc) { int m = atoi(argv[++i]); g_set.msaa = (m == 2 || m == 4 || m == 8) ? m : 0; gxr_set_msaa(g_set.msaa); }
+        else if (!strcmp(argv[i], "--aa") && i + 1 < argc) { int a = atoi(argv[++i]); g_set.aa = a < 0 ? 0 : a > 3 ? 3 : a; }
+        else if (!strcmp(argv[i], "--fpscap") && i + 1 < argc) { int f = atoi(argv[++i]); g_set.fpscap = (f == -1 || f == 0 || f == 60 || f == 90 || f == 120 || f == 144 || f == 165 || f == 240) ? f : 60; }
+        else if (!strcmp(argv[i], "--framegen") && i + 1 < argc) { int g = atoi(argv[++i]); g_set.framegen = g < 0 ? 0 : g > 2 ? 2 : g; }
+        else if (!strcmp(argv[i], "--ssao") && i + 1 < argc) { int s = atoi(argv[++i]); g_set.ssao = s < 0 ? 0 : s > 2 ? 2 : s; }
+        else if (!strcmp(argv[i], "--tonemap") && i + 1 < argc) { int t = atoi(argv[++i]); g_set.tonemap = t < 0 ? 0 : t > 3 ? 3 : t; }
+        else if (!strcmp(argv[i], "--vibrance") && i + 1 < argc) { int v = atoi(argv[++i]); g_set.vibrance = v < 0 ? 0 : v > 200 ? 200 : v; }
+        else if (!strcmp(argv[i], "--crt") && i + 1 < argc) { int c2 = atoi(argv[++i]); g_set.crt = c2 < 0 ? 0 : c2 > 2 ? 2 : c2; }
+        else if (!strcmp(argv[i], "--no-rumble")) g_set.rumble = 0;
         else if (!strcmp(argv[i], "--window") && i + 2 < argc) { extern void platform_set_window(int, int); platform_set_window(atoi(argv[i + 1]), atoi(argv[i + 2])); i += 2; }
         else if (!strcmp(argv[i], "--fullscreen")) { extern int g_start_fullscreen; g_start_fullscreen = 1; }
         else if (!strcmp(argv[i], "--wide")) { g_widescreen = 1; g_set.widescreen = 1; }      /* écran large 16:9 (rendu natif du jeu) */

@@ -134,7 +134,7 @@ def main():
         # Fichier réponse (@link.rsp) : évite la limite Windows de 32 Ko sur la ligne de commande dans les dossiers profonds (ex. AppData\Local\RecompLauncher\...).
         rsp = obj / "link.rsp"
         rsp.write_text("\n".join('"' + str(o).replace("\\", "/") + '"' for o in objs) + "\n", encoding="utf-8")
-        r = subprocess.run([GCC, "-static", "-o", args.exe, "@" + str(rsp), "-lm", "-lwinmm", "-lopengl32", "-lgdi32", "-luser32", "-lwindowscodecs", "-lole32", "-luuid", "-ldxguid", "-ldinput8", "-lws2_32"] + ldx, capture_output=True, text=True, encoding="utf-8", errors="replace", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        r = subprocess.run([GCC, "-static", "-o", args.exe, "@" + str(rsp), "-lm", "-lwinmm", "-lopengl32", "-lgdi32", "-luser32", "-lshell32", "-lwindowscodecs", "-lole32", "-luuid", "-ldxguid", "-ldinput8", "-lws2_32"] + ldx, capture_output=True, text=True, encoding="utf-8", errors="replace", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         if not r.returncode:
             break
         if attempt:

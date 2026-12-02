@@ -140,7 +140,8 @@ static void retrace_tick(void* arg) {
         }
     }
     uint64_t now = host_now_us();
-    if (!g_det && !g_uncapped && gp_active() && platform_vsync_locked()) {
+    extern volatile int g_fastfwd;
+    if (!g_det && !g_uncapped && !g_fastfwd && gp_active() && platform_vsync_locked()) {
         /* Cadence verrouillée sur VSync (écran ~60 Hz) : garde 1 image en pipeline CPU/GPU,
          * réveil exact au retour de SwapBuffers (vi_gp_frame_done) sans dérive entre l'horloge hôte et le VBlank. */
         vi_due = now + 16667;
@@ -152,7 +153,7 @@ static void retrace_tick(void* arg) {
             rt_post(now + 12000);   /* verrouille le pipeline à 1 image d'avance sur le VBlank suivant */
         }
     } else {
-        vi_due += 16667;
+        vi_due += (!g_det && g_fastfwd) ? 8333 : 16667;
         if (g_uncapped) vi_due = now;   /* --uncapped : pas de limiteur a 60 Hz (le jeu avance aussi vite que la machine le permet) */
         if (vi_due + 100000 < now) vi_due = now;  /* rattrapage borné */
         rt_post(vi_due);
@@ -207,13 +208,13 @@ static int dvd_lookup(const char* guest) {
     snprintf(host, sizeof host, "%s\\%s", g_files_root, guest);
     for (char* p = host; *p; p++) if (*p == '/') *p = '\\';
     for (int i = 1; i < dvd_count; i++) if (_stricmp(dvd_entries[i].path, host) == 0) return i;
-    WIN32_FILE_ATTRIBUTE_DATA a;
-    if (!GetFileAttributesExA(host, GetFileExInfoStandard, &a)) return -1;
+    int is_dir = 0; uint32_t sz = 0;
+    if (!pbr_file_info(host, &is_dir, &sz)) return -1;
     if (dvd_count >= DVD_MAX_ENTRIES) return -1;
     int id = dvd_count++;
     strcpy(dvd_entries[id].path, host);
-    dvd_entries[id].dir = (a.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
-    dvd_entries[id].size = a.nFileSizeLow;
+    dvd_entries[id].dir = is_dir;
+    dvd_entries[id].size = sz;
     return id;
 }
 
@@ -250,7 +251,7 @@ static int dvd_read(uint32_t fi, uint32_t buf, uint32_t len, uint32_t off) {
     static int n;
     if (n++ < 400 || dvd_verbose()) hle_log("[dvd] lecture entree=%d (%s) len=%u off=%u -> %08X\n", id, (id > 0 && id < dvd_count) ? dvd_entries[id].path : "?", len, off, buf);
     if (id <= 0 || id >= dvd_count) return -1;
-    FILE* f = fopen(dvd_entries[id].path, "rb");
+    FILE* f = pbr_fopen(dvd_entries[id].path, "rb");
     if (!f) return -1;
     int got = 0;
     if (fseek(f, (long)off, SEEK_SET) == 0) got = (int)fread(PPC_MEM(buf), 1, len, f);

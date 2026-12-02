@@ -347,6 +347,24 @@ static void dwc_poll_udp(ppc_ctx* c) {
         g_dwc.last_beacon_us = now;
         dwc_broadcast_hello();
     }
+    if (g_dwc.state == DWC_ST_CONNECTED && g_dwc.connected && g_dwc.have_peer) {
+        if (now - g_dwc.last_beacon_us >= 1500000) {
+            g_dwc.last_beacon_us = now;
+            dwc_send_pkt(&g_dwc.peer_addr, PKT_PING, NULL, 0, now_ms());
+        }
+        if (g_dwc.last_rx_us && now - g_dwc.last_rx_us >= 12000000) {
+            hle_log("[dwc] delai depasse (12 s sans reponse du pair aid=%u) : fermeture propre\n", g_dwc.peer_aid);
+            uint8_t paid = g_dwc.peer_aid;
+            int is_srv = g_dwc.is_server;
+            g_dwc.connected = 0;
+            g_dwc.have_peer = 0;
+            g_dwc.state = DWC_ST_ONLINE;
+            if (g_dwc.closed_cb) {
+                dwc_call_guest(c, g_dwc.closed_cb, 6, 0, 0, (uint32_t)is_srv, paid, 0xFFFFFFFFu, g_dwc.closed_param);
+            }
+            return;
+        }
+    }
 
     uint8_t buf[sizeof(dwc_hdr_t) + DWC_MAX_DATA];
     for (int iter = 0; iter < 64; iter++) {
