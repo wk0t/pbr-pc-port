@@ -36,16 +36,17 @@ ppc_fn ppc_lookup(uint32_t addr) {
 void hle_log_flush(void);
 
 void ppc_call_addr(ppc_ctx* c, uint32_t addr) {
-    ppc_fn fn = ppc_lookup(addr);
-    if (!fn) { fprintf(stderr, "ppc: appel vers une adresse sans fonction recompilee : 0x%08X (lr=0x%08X)\n", addr, c->lr); fflush(stderr);
-        { extern uint32_t g_last_irq_fn, g_last_irq_a0; fprintf(stderr, "ppc: dernier irq_call fn=%08X a0=%08X\n", g_last_irq_fn, g_last_irq_a0);
-          if (g_last_irq_a0 >= 0x80000000u && g_last_irq_a0 < 0x94000000u) { for (int i = 0; i < 12; i++) fprintf(stderr, " %08X", rd32(g_last_irq_a0 + 4u * (uint32_t)i)); fprintf(stderr, "\n"); } }
+    uint32_t idx = (addr - PPC_TEXT_BASE) >> 2;
+    ppc_fn fn = __builtin_expect((addr & 3) == 0 && idx < PPC_TEXT_WORDS, 1) ? ppc_table[idx] : NULL;
+    if (__builtin_expect(fn != NULL, 1)) { fn(c); return; }
+    fprintf(stderr, "ppc: appel vers une adresse sans fonction recompilee : 0x%08X (lr=0x%08X)\n", addr, c->lr); fflush(stderr);
+    { extern uint32_t g_last_irq_fn, g_last_irq_a0; fprintf(stderr, "ppc: dernier irq_call fn=%08X a0=%08X\n", g_last_irq_fn, g_last_irq_a0);
+      if (g_last_irq_a0 >= 0x80000000u && g_last_irq_a0 < 0x94000000u) { for (int i = 0; i < 12; i++) fprintf(stderr, " %08X", rd32(g_last_irq_a0 + 4u * (uint32_t)i)); fprintf(stderr, "\n"); } }
 #ifdef PPC_TRACE
-        { extern void ppc_trace_dump(void); ppc_trace_dump(); }
+    { extern void ppc_trace_dump(void); ppc_trace_dump(); }
 #endif
-        hle_log_flush();
-        abort(); }
-    fn(c);
+    hle_log_flush();
+    abort();
 }
 
 void ppc_jump_addr(ppc_ctx* c, uint32_t addr) { ppc_call_addr(c, addr); }
@@ -70,12 +71,12 @@ void ppc_unimplemented(ppc_ctx* c, uint32_t addr, uint32_t raw) {
 extern int g_det; uint64_t det_ticks(void);
 static uint64_t tb_offset;   /* horloge de la console : base de temps = secondes depuis le 1er janvier 2000 (heure locale), comme le règle l'IPL */
 static uint64_t tb_raw(void) {
-    static LARGE_INTEGER freq;
+    static double scale;
     LARGE_INTEGER t;
-    if (!freq.QuadPart) QueryPerformanceFrequency(&freq);
+    if (__builtin_expect(scale == 0.0, 0)) { LARGE_INTEGER freq; QueryPerformanceFrequency(&freq); scale = 60750000.0 / (double)freq.QuadPart; }
     QueryPerformanceCounter(&t);
     /* base de temps Wii : 60,75 MHz */
-    return (uint64_t)((double)t.QuadPart * 60750000.0 / (double)freq.QuadPart);
+    return (uint64_t)((double)t.QuadPart * scale);
 }
 uint64_t ppc_timebase(void) {
     if (g_det) return det_ticks();

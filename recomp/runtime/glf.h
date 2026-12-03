@@ -75,6 +75,7 @@ typedef ptrdiff_t GLsizeiptr_;
     X(void, GenBuffers, (GLsizei, GLuint*)) \
     X(void, BindBuffer, (GLenum, GLuint)) \
     X(void, BufferData, (GLenum, GLsizeiptr_, const void*, GLenum)) \
+    X(void, BufferSubData, (GLenum, ptrdiff_t, GLsizeiptr_, const void*)) \
     X(void, GenVertexArrays, (GLsizei, GLuint*)) \
     X(void, BindVertexArray, (GLuint)) \
     X(void, EnableVertexAttribArray, (GLuint)) \

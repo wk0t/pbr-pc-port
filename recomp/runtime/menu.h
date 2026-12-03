@@ -16,9 +16,9 @@ typedef struct {
  * show_fps : 0 off, 1 compact, 2 télémétrie complète ; ssao : 0 off, 1 subtil, 2 moyen ; tonemap : 0 off, 1 ACES, 2 Reinhard, 3 Pokétopia.
  * vibrance : 0..200 (100 neutre) ; crt : 0 off, 1 scanlines, 2 CRT ; rumble : 0/1 (vibrations XInput). */
 extern Settings g_set;
-extern int g_paused;         /* 1 quand le menu est ouvert : la boucle VI ne délivre plus de retraces au jeu */
+extern volatile int g_paused;    /* 1 quand le menu est ouvert : la boucle VI ne délivre plus de retraces au jeu */
 extern volatile int g_bg_paused; /* 1 quand la fenêtre est à l'arrière-plan et que bgpause est actif */
-extern int g_menu_open;
+extern volatile int g_menu_open;
 extern int g_widescreen;     /* 1 = 16:9 (fixé au démarrage par pbr-settings.cfg ou --wide) */
 extern int g_sys_language;   /* langue Wii (SCGetLanguage) : 1 EN, 2 DE, 3 FR, 4 ES, 5 IT, 6 NL */
 extern int g_sys_soundmode;  /* mode sonore Wii (SCGetSoundMode) : 0 mono, 1 stéréo, 2 surround */

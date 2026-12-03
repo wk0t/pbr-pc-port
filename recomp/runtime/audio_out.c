@@ -33,7 +33,7 @@ static volatile LONG st_underruns, st_dropped;   /* statistiques de diagnostic *
 
 void audio_out_push(const int16_t* stereo, int frames) {
     if (g_audio_mute) return;
-    extern int g_paused;
+    extern volatile int g_paused;
     extern volatile int g_bg_paused;
     int vol = (g_audio_silent || g_paused || g_bg_paused) ? 0 : g_audio_volume;   /* la file continue de se remplir en silence : pas de coupure ni de rattrapage */
     LONG w = ring_w, r = ring_r;

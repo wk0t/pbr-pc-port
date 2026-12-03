@@ -20,9 +20,9 @@ ARCH = ""
 
 
 def compile_one(src, obj, opt, includes):
-    if opt in ("-O2", "-O1") and os.path.basename(str(src)) in ("gx_render.c", "gx.c", "ax_mixer.c"):
-        opt = "-O3"   # code chaud du moteur graphique/audio : optimisation maximale
-    cmd = [GCC, opt, "-w", "-pipe", "-fno-strict-aliasing", "-fno-math-errno", "-c", str(src), "-o", str(obj)]
+    if opt in ("-O2", "-O1") and os.path.basename(str(src)) in ("gx_render.c", "gx.c", "ax_mixer.c", "hle_fast.c", "hle_os.c", "gp_thread.c", "ppc_rt.c", "hle_sys.c"):
+        opt = "-O3"   # code chaud du moteur graphique/audio/ordonnanceur : optimisation maximale
+    cmd = [GCC, opt, "-w", "-pipe", "-fno-strict-aliasing", "-fno-math-errno", "-fomit-frame-pointer", "-c", str(src), "-o", str(obj)]
     if ARCH == "v3":
         # -ffp-contract=off : pas de fusion automatique mul+add en FMA. Le PowerPC arrondit fmul et fadd séparément (seuls fmadd & co.
         # sont fusionnés, traduits par fma() explicites) ; la contraction changeait les résultats selon l'intégration des fonctions.

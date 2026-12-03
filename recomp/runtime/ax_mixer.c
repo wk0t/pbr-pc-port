@@ -31,51 +31,7 @@ void audio_out_push(const int16_t* stereo, int frames);   /* audio_out.c */
 #define NUM_VOICES 96
 #define FRAME_SAMPLES 96
 
-static int s16(uint32_t v) { return (int)(int16_t)(v & 0xFFFFu); }
-
-/* Décode l'échantillon suivant de la voix ; renvoie 0 si la voix ne peut pas produire d'échantillon. */
-static int voice_next_sample(uint32_t pb, int* out) {
-    uint32_t fmt = rd16(pb + 0x70), loop = rd16(pb + 0x6E);
-    uint32_t cur = rd32(pb + 0x7A), end = rd32(pb + 0x76), lp = rd32(pb + 0x72);
-    int s = 0;
-    if (fmt == 0) {
-        /* ADPCM DSP : trames de 8 octets (1 octet d'en-tête + 14 échantillons de 4 bits) */
-        uint32_t ps = rd16(pb + 0xA0);
-        int yn1 = s16(rd16(pb + 0xA2)), yn2 = s16(rd16(pb + 0xA4));
-        if ((cur & 15u) < 2u) {                      /* début de trame : lire l'en-tête, le premier échantillon est à l'adresse 2 */
-            ps = rd8(0x80000000u + ((cur & ~15u) >> 1));
-            wr16(pb + 0xA0, ps);
-            cur = (cur & ~15u) + 2u;
-        }
-        uint32_t byte = rd8(0x80000000u + (cur >> 1));
-        int nib = (cur & 1u) ? (int)(byte & 15u) : (int)(byte >> 4);
-        if (nib >= 8) nib -= 16;
-        int idx = (int)((ps >> 4) & 7u), scale = 1 << (ps & 15u);
-        int c1 = s16(rd16(pb + 0x7E + 4u * (uint32_t)idx)), c2 = s16(rd16(pb + 0x80 + 4u * (uint32_t)idx));
-        int v = ((nib * scale) << 11) + 0x400 + c1 * yn1 + c2 * yn2;
-        v >>= 11;
-        if (v > 32767) v = 32767; else if (v < -32768) v = -32768;
-        s = v;
-        wr16(pb + 0xA4, (uint32_t)(yn1 & 0xFFFF)); wr16(pb + 0xA2, (uint32_t)(v & 0xFFFF));
-        if (cur == end) {
-            if (!loop) { wr32(pb + 0x7A, cur); wr16(pb + 0x10, 0); *out = s; return 1; }   /* dernier échantillon puis arrêt */
-            wr16(pb + 0xA0, rd16(pb + 0xB4)); wr16(pb + 0xA2, rd16(pb + 0xB6)); wr16(pb + 0xA4, rd16(pb + 0xB8));
-            cur = lp;
-        } else cur++;
-    } else {
-        uint32_t base = 0x80000000u;
-        if (fmt == 10) s = s16(rd16(base + cur * 2u));
-        else if (fmt == 25) s = (int)(int8_t)rd8(base + cur) * 256;
-        else { wr16(pb + 0x10, 0); return 0; }
-        if (cur == end) {
-            if (!loop) { wr32(pb + 0x7A, cur); wr16(pb + 0x10, 0); *out = s; return 1; }
-            cur = lp;
-        } else cur++;
-    }
-    wr32(pb + 0x7A, cur);
-    *out = s;
-    return 1;
-}
+static inline __attribute__((always_inline)) int s16(uint32_t v) { return (int)(int16_t)(v & 0xFFFFu); }
 
 static int32_t auxbuf[3][2][FRAME_SAMPLES];   /* bus auxiliaires A, B, C : gauche, droite (le canal surround n'est pas entendu en sortie stereo) */
 
@@ -86,13 +42,30 @@ static void mix_voice(uint32_t pb, int32_t* mixl, int32_t* mixr) {
     int s0 = s16(rd16(pb + 0xAC)), s1 = s16(rd16(pb + 0xAE));
     int ve = (int)rd16(pb + 0x6A), ved = s16(rd16(pb + 0x6C));
     int vl = (int)rd16(pb + 0x14), vld = s16(rd16(pb + 0x16)), vr = (int)rd16(pb + 0x18), vrd = s16(rd16(pb + 0x1A));
-    int active = 1;
+    /* Champs de décodage hissés en registres locaux pour toute la trame (96 échantillons) : évite ~1 300 accès mémoire big-endian par voix. */
+    uint32_t fmt = rd16(pb + 0x70), loop = rd16(pb + 0x6E);
+    uint32_t cur = rd32(pb + 0x7A), end = rd32(pb + 0x76), lp = rd32(pb + 0x72);
+    uint32_t ps = rd16(pb + 0xA0), lp_ps = rd16(pb + 0xB4);
+    int yn1 = s16(rd16(pb + 0xA2)), yn2 = s16(rd16(pb + 0xA4));
+    int lp_yn1 = s16(rd16(pb + 0xB6)), lp_yn2 = s16(rd16(pb + 0xB8));
+    int coef[16];
+    if (fmt == 0) {
+        const uint8_t* cp = PPC_MEM(pb + 0x7E);
+        for (int i = 0; i < 16; i++) { uint16_t u; memcpy(&u, cp + 2 * i, 2); coef[i] = (int)(int16_t)__builtin_bswap16(u); }
+    }
+    const uint8_t* mem0 = PPC_MEM(0x80000000u);
+    int active = 1, stopped = 0;
     /* envois auxiliaires : A 0x1C..0x22, B 0x24..0x2A, C 0x2C..0x32 (volume gauche, delta, volume droit, delta) ; bits de controle 16+5k (L), 17+5k (R) */
-    int av[3][2], ad[3][2], aon[3][2];
+    int av[3][2], ad[3][2], aon[3][2], any_aux = 0;
     for (int k = 0; k < 3; k++) {
-        av[k][0] = (int)rd16(pb + 0x1C + 8 * (uint32_t)k); ad[k][0] = s16(rd16(pb + 0x1E + 8 * (uint32_t)k));
-        av[k][1] = (int)rd16(pb + 0x20 + 8 * (uint32_t)k); ad[k][1] = s16(rd16(pb + 0x22 + 8 * (uint32_t)k));
         aon[k][0] = (int)((ctrl >> (16 + 5 * k)) & 1u); aon[k][1] = (int)((ctrl >> (17 + 5 * k)) & 1u);
+        if (aon[k][0] | aon[k][1]) {
+            any_aux = 1;
+            av[k][0] = (int)rd16(pb + 0x1C + 8 * (uint32_t)k); ad[k][0] = s16(rd16(pb + 0x1E + 8 * (uint32_t)k));
+            av[k][1] = (int)rd16(pb + 0x20 + 8 * (uint32_t)k); ad[k][1] = s16(rd16(pb + 0x22 + 8 * (uint32_t)k));
+        } else {
+            av[k][0] = av[k][1] = ad[k][0] = ad[k][1] = 0;
+        }
     }
     for (int n = 0; n < FRAME_SAMPLES; n++) {
         /* rééchantillonnage linéaire : ratio 16.16 = échantillons source consommés par échantillon de sortie */
@@ -102,27 +75,67 @@ static void mix_voice(uint32_t pb, int32_t* mixl, int32_t* mixr) {
             frac -= 0x10000u;
             s0 = s1;
             if (active) {
-                int smp;
-                s1 = voice_next_sample(pb, &smp) ? smp : 0;
-                if (rd16(pb + 0x10) == 0) active = 0;
+                int smp = 0;
+                if (__builtin_expect(fmt == 0, 1)) {
+                    if ((cur & 15u) < 2u) {
+                        ps = mem0[(cur & ~15u) >> 1];
+                        cur = (cur & ~15u) + 2u;
+                    }
+                    uint32_t byte = mem0[cur >> 1];
+                    int nib = (cur & 1u) ? (int)(byte & 15u) : (int)(byte >> 4);
+                    if (nib >= 8) nib -= 16;
+                    int idx = (int)((ps >> 4) & 7u), scale = 1 << (ps & 15u);
+                    int v = ((nib * scale) << 11) + 0x400 + coef[idx * 2] * yn1 + coef[idx * 2 + 1] * yn2;
+                    v >>= 11;
+                    if (v > 32767) v = 32767; else if (v < -32768) v = -32768;
+                    smp = v;
+                    yn2 = yn1; yn1 = v;
+                    if (cur == end) {
+                        if (!loop) { active = 0; stopped = 1; }
+                        else { ps = lp_ps; yn1 = lp_yn1; yn2 = lp_yn2; cur = lp; }
+                    } else cur++;
+                } else if (fmt == 10) {
+                    uint16_t u; memcpy(&u, mem0 + cur * 2u, 2);
+                    smp = (int)(int16_t)__builtin_bswap16(u);
+                    if (cur == end) { if (!loop) { active = 0; stopped = 1; } else cur = lp; }
+                    else cur++;
+                } else if (fmt == 25) {
+                    smp = (int)(int8_t)mem0[cur] * 256;
+                    if (cur == end) { if (!loop) { active = 0; stopped = 1; } else cur = lp; }
+                    else cur++;
+                } else {
+                    active = 0; stopped = 1; smp = 0;
+                }
+                s1 = smp;
             } else s1 = 0;
         }
         int o = (out * ve) >> 15;
         if (ctrl & 1u) mixl[n] += (o * vl) >> 15;
         if (ctrl & 2u) mixr[n] += (o * vr) >> 15;
-        for (int k = 0; k < 3; k++) for (int ch = 0; ch < 2; ch++) if (aon[k][ch]) {
-            auxbuf[k][ch][n] += (o * av[k][ch]) >> 15;
-            if (ad[k][ch]) { av[k][ch] += ad[k][ch]; if (av[k][ch] < 0) av[k][ch] = 0; else if (av[k][ch] > 0xFFFF) av[k][ch] = 0xFFFF; }
+        if (any_aux) {
+            for (int k = 0; k < 3; k++) for (int ch = 0; ch < 2; ch++) if (aon[k][ch]) {
+                auxbuf[k][ch][n] += (o * av[k][ch]) >> 15;
+                if (ad[k][ch]) { av[k][ch] += ad[k][ch]; if (av[k][ch] < 0) av[k][ch] = 0; else if (av[k][ch] > 0xFFFF) av[k][ch] = 0xFFFF; }
+            }
         }
         ve += ved; if (ve < 0) ve = 0; else if (ve > 0x7FFF) ve = 0x7FFF;
         if (vld) { vl += vld; if (vl < 0) vl = 0; else if (vl > 0xFFFF) vl = 0xFFFF; }
         if (vrd) { vr += vrd; if (vr < 0) vr = 0; else if (vr > 0xFFFF) vr = 0xFFFF; }
     }
+    wr32(pb + 0x7A, cur);
+    if (fmt == 0) {
+        wr16(pb + 0xA0, ps);
+        wr16(pb + 0xA2, (uint32_t)(yn1 & 0xFFFF));
+        wr16(pb + 0xA4, (uint32_t)(yn2 & 0xFFFF));
+    }
+    if (stopped) wr16(pb + 0x10, 0);
     wr16(pb + 0xAA, frac); wr16(pb + 0xAC, (uint32_t)(s0 & 0xFFFF)); wr16(pb + 0xAE, (uint32_t)(s1 & 0xFFFF));
     wr16(pb + 0x6A, (uint32_t)ve);
     if (vld) wr16(pb + 0x14, (uint32_t)vl);
     if (vrd) wr16(pb + 0x18, (uint32_t)vr);
-    for (int k = 0; k < 3; k++) for (int ch = 0; ch < 2; ch++) if (aon[k][ch] && ad[k][ch]) wr16(pb + 0x1C + 8 * (uint32_t)k + 4 * (uint32_t)ch, (uint32_t)av[k][ch]);
+    if (any_aux) {
+        for (int k = 0; k < 3; k++) for (int ch = 0; ch < 2; ch++) if (aon[k][ch] && ad[k][ch]) wr16(pb + 0x1C + 8 * (uint32_t)k + 4 * (uint32_t)ch, (uint32_t)av[k][ch]);
+    }
 }
 
 /* Retour d'un bus auxiliaire (commande MIX_AUX du DSP) : l'entree accumulee cette trame est deposee en memoire pour le CPU (le callback d'effet,
@@ -131,11 +144,22 @@ static void mix_voice(uint32_t pb, int32_t* mixl, int32_t* mixr) {
 void aux_wait(void);   /* ax_aux.c */
 static void aux_return(int k, uint32_t vol, uint32_t in, uint32_t out, int32_t* mixl, int32_t* mixr) {
     aux_wait();   /* la sortie a relire peut etre encore en cours de traitement par le fil d'effets */
-    for (int ch = 0; ch < 2; ch++) for (int n = 0; n < FRAME_SAMPLES; n++) wr32(in + (uint32_t)ch * 0x180u + 4u * (uint32_t)n, (uint32_t)auxbuf[k][ch][n]);
-    for (int n = 0; n < FRAME_SAMPLES; n++) wr32(in + 0x300u + 4u * (uint32_t)n, 0);
+    uint8_t* pin = PPC_MEM(in);
+    const uint8_t* pout = PPC_MEM(out);
+    for (int ch = 0; ch < 2; ch++) {
+        uint8_t* dst = pin + (size_t)ch * 0x180u;
+        for (int n = 0; n < FRAME_SAMPLES; n++) {
+            uint32_t v = __builtin_bswap32((uint32_t)auxbuf[k][ch][n]);
+            memcpy(dst + 4u * (size_t)n, &v, 4);
+        }
+    }
+    memset(pin + 0x300u, 0, FRAME_SAMPLES * 4u);
     for (int n = 0; n < FRAME_SAMPLES; n++) {
-        mixl[n] += (int32_t)(((int64_t)(int32_t)rd32(out + 4u * (uint32_t)n) * (int64_t)vol) >> 15);
-        mixr[n] += (int32_t)(((int64_t)(int32_t)rd32(out + 0x180u + 4u * (uint32_t)n) * (int64_t)vol) >> 15);
+        uint32_t ul, ur;
+        memcpy(&ul, pout + 4u * (size_t)n, 4);
+        memcpy(&ur, pout + 0x180u + 4u * (size_t)n, 4);
+        mixl[n] += (int32_t)(((int64_t)(int32_t)__builtin_bswap32(ul) * (int64_t)vol) >> 15);
+        mixr[n] += (int32_t)(((int64_t)(int32_t)__builtin_bswap32(ur) * (int64_t)vol) >> 15);
     }
 }
 

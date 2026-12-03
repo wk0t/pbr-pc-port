@@ -599,7 +599,7 @@ static void wf(uint32_t a, float f) { uint32_t u; memcpy(&u, &f, 4); wr32(a, u);
 /* int KPADRead(s32 chan, KPADStatus* buf, u32 count) : renvoie le nombre d'échantillons écrits. Canal 0 : clavier, souris et manette 1 ;
  * canaux 1 à 3 : manettes XInput 2 à 4 (stick droit = pointeur). */
 static int dpd_on[4];   /* DPD (pointeur IR) activé par le jeu, par canal */
-int g_input_blocked;   /* menu en jeu ouvert : le jeu ne reçoit aucune entrée du clavier/de la souris */
+volatile int g_input_blocked;   /* menu en jeu ouvert : le jeu ne reçoit aucune entrée du clavier/de la souris */
 HLE(KPADRead) {
     uint32_t chan = ARG(0), buf = ARG(1);
     static uint32_t prev[4];
@@ -688,7 +688,7 @@ HLE(WPADProbe) {
 /* void WPADControlMotor(s32 chan, u32 command) : pilote la vibration XInput si activée dans les réglages. */
 HLE(WPADControlMotor) {
     extern Settings g_set;
-    extern int g_paused;
+    extern volatile int g_paused;
     extern volatile int g_bg_paused;
     uint32_t chan = ARG(0), cmd = ARG(1);
     if (chan >= 4 || !p_xinput_set) return;
@@ -696,3 +696,52 @@ HLE(WPADControlMotor) {
     XVib v = { (WORD)(on ? 28000 : 0), (WORD)(on ? 42000 : 0) };
     p_xinput_set(chan, &v);
 }
+
+/* Rappels asynchrones WPAD (utilisés par le menu HOME et ses Paramètres) : exécutés par le planificateur. */
+typedef struct { uint32_t cb, a0, a1; } wpad_cb_t;
+static void wpad_fire_cb(void* p) {
+    wpad_cb_t* q = (wpad_cb_t*)p;
+    if (q->cb >= 0x80000000u && q->cb < 0x94000000u) irq_call(q->cb, q->a0, q->a1, 0);
+    free(q);
+}
+static void wpad_post_cb(uint32_t cb, uint32_t a0, uint32_t a1, uint64_t delay_us) {
+    if (cb < 0x80000000u || cb >= 0x94000000u) return;
+    wpad_cb_t* q = (wpad_cb_t*)malloc(sizeof *q);
+    if (!q) return;
+    q->cb = cb; q->a0 = a0; q->a1 = a1;
+    sched_post(host_now_us() + delay_us, wpad_fire_cb, q);
+}
+
+static uint8_t wpad_spk_vol = 89;
+static uint32_t wpad_sync_cb;
+
+HLE(WPADGetStatus) { RET(3); /* WPAD_STATE_SETUP */ }
+
+/* s32 WPADGetInfoAsync(s32 chan, WPADInfo* info, WPADCallback cb) : batterie pleine et DPD actif dans le menu HOME. */
+HLE(WPADGetInfoAsync) {
+    uint32_t chan = ARG(0), info = ARG(1), cb = ARG(2);
+    Pad g;
+    if (chan != 0 && (chan >= 4 || !gamepad_state((int)chan, &g))) { RET((uint32_t)-1); return; }
+    if (info >= 0x80000000u && info + 0x18u <= 0x94000000u) {
+        memset(PPC_MEM(info), 0, 0x18);
+        wr32(info + 0x00, 1u);                /* dpd */
+        wr8(info + 0x14, 4u);                 /* battery (0..4, 4 = pleine) */
+        wr8(info + 0x15, (uint8_t)(1u << chan)); /* led */
+    }
+    wpad_post_cb(cb, chan, 0, 1000);
+    RET(0);
+}
+
+HLE(WPADControlSpeaker) { wpad_post_cb(ARG(2), ARG(0), 0, 1000); RET(0); }
+HLE(WPADGetSpeakerVolume) { RET(wpad_spk_vol); }
+HLE(WPADSetSpeakerVolume) { wpad_spk_vol = (uint8_t)(ARG(0) & 0x7Fu); }
+HLE(WPADEnableMotor) { g_set.rumble = ARG(0) ? 1 : 0; }
+HLE(WPADIsMotorEnabled) { RET(g_set.rumble ? 1u : 0u); }
+HLE(WPADSaveConfig) { settings_save(); wpad_post_cb(ARG(0), 0, 0, 1000); }
+HLE(WPADDisconnect) { (void)c; }
+
+/* Synchronisation simple (menu HOME -> Paramètres -> Changer l'ordre) : sans TRUE ni rappel, l'écran « 1 et 2 » soft-locke définitivement. */
+HLE(WPADSetSimpleSyncCallback) { uint32_t prev = wpad_sync_cb; wpad_sync_cb = ARG(0); RET(prev); }
+HLE(WPADStartSimpleSync) { wpad_post_cb(wpad_sync_cb, 1, 0, 50000); RET(1); }
+HLE(WPADStartFastSimpleSync) { wpad_post_cb(wpad_sync_cb, 1, 0, 50000); RET(1); }
+HLE(WPADStopSimpleSync) { RET(1); }

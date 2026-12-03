@@ -303,7 +303,7 @@ static LONG WINAPI crash_handler(EXCEPTION_POINTERS* e) {
 static HANDLE wd_cpu;
 static DWORD WINAPI watchdog_main(LPVOID p) {
     (void)p;
-    extern int input_reads_count(void); extern int g_paused, g_menu_open; extern volatile int g_bg_paused; extern HANDLE gp_thread_handle(void); extern void sched_dump(void);
+    extern int input_reads_count(void); extern volatile int g_paused, g_menu_open, g_bg_paused; extern HANDLE gp_thread_handle(void); extern void sched_dump(void);
     int last = -1, still = 0;
     for (;;) {
         Sleep(1000);

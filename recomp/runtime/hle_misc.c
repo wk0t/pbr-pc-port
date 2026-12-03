@@ -268,3 +268,6 @@ HLE(SCGetAspectRatio) { RET(g_widescreen ? 1u : 0u); }
 HLE(SCGetProgressiveMode) { RET(0); }
 /* Mode sonore de la console : 0 mono, 1 stéréo, 2 surround. Stéréo (en mono, NW4R envoie tout sur le seul canal gauche). */
 HLE(SCGetSoundMode) { RET((uint32_t)g_sys_soundmode); }
+HLE(SCCheckStatus) { RET(0); /* SC_STATUS_OK */ }
+HLE(SCFlush) { RET(0); }
+HLE(SCFlushAsync) { ios_post_cb(ARG(0), 0, 0); }

@@ -355,8 +355,9 @@ class Lifter:
         # --- chargements / rangements ----------------------------------
         elif m in ("lwz", "lbz", "lhz", "lha", "lwzu", "lbzu", "lhzu", "lhau"):
             up = m.endswith("u")
+            sfx = "_ram" if a in (1, 2, 13) else ""
             op = {"lwz": "rd32", "lwzu": "rd32", "lbz": "rd8", "lbzu": "rd8", "lhz": "rd16", "lhzu": "rd16",
-                  "lha": "rd16s", "lhau": "rd16s"}[m]
+                  "lha": "rd16s", "lhau": "rd16s"}[m] + sfx
             L.append(f"{{ uint32_t ea = {ea_d(up)}; R({d}) = {op}(ea);" + (f" R({a}) = ea;" if up else "") + " }")
         elif m in ("lwzx", "lbzx", "lhzx", "lhax", "lwzux", "lbzux", "lhzux", "lhaux", "lwbrx", "lhbrx", "lwarx"):
             up = m.endswith("ux")
@@ -369,7 +370,8 @@ class Lifter:
                 L.append(f"{{ uint32_t ea = {ea_x(up)}; R({d}) = {op}(ea);" + (f" R({a}) = ea;" if up else "") + " }")
         elif m in ("stw", "stb", "sth", "stwu", "stbu", "sthu"):
             up = m.endswith("u")
-            op = {"stw": "wr32", "stwu": "wr32", "stb": "wr8", "stbu": "wr8", "sth": "wr16", "sthu": "wr16"}[m]
+            sfx = "_ram" if a in (1, 2, 13) else ""
+            op = {"stw": "wr32", "stwu": "wr32", "stb": "wr8", "stbu": "wr8", "sth": "wr16", "sthu": "wr16"}[m] + sfx
             L.append(f"{{ uint32_t ea = {ea_d(up)}; {op}(ea, R({s}));" + (f" R({a}) = ea;" if up else "") + " }")
         elif m in ("stwx", "stbx", "sthx", "stwux", "stbux", "sthux", "stwbrx", "sthbrx"):
             up = m.endswith("ux")
@@ -383,30 +385,36 @@ class Lifter:
         elif m == "stwcx.":
             L.append(f"{{ uint32_t ea = {ea_x()}; wr32(ea, R({s})); ppc_set_cr(c, 0, 0, 0, 1); }}")
         elif m == "lmw":
-            L.append(f"{{ uint32_t ea = {ea_d()}; for (int i = {d}; i < 32; i++, ea += 4) R(i) = rd32(ea); }}")
+            op = "rd32_ram" if a in (1, 2, 13) else "rd32"
+            L.append(f"{{ uint32_t ea = {ea_d()}; for (int i = {d}; i < 32; i++, ea += 4) R(i) = {op}(ea); }}")
         elif m == "stmw":
-            L.append(f"{{ uint32_t ea = {ea_d()}; for (int i = {s}; i < 32; i++, ea += 4) wr32(ea, R(i)); }}")
+            op = "wr32_ram" if a in (1, 2, 13) else "wr32"
+            L.append(f"{{ uint32_t ea = {ea_d()}; for (int i = {s}; i < 32; i++, ea += 4) {op}(ea, R(i)); }}")
         elif m in ("lfs", "lfsu"):
             up = m == "lfsu"
-            L.append(f"{{ uint32_t ea = {ea_d(up)}; double v = (double)rdf32(ea); F({d}) = v; P1({d}) = v;" + (f" R({a}) = ea;" if up else "") + " }")
+            op = "rdf32_ram" if a in (1, 2, 13) else "rdf32"
+            L.append(f"{{ uint32_t ea = {ea_d(up)}; double v = (double){op}(ea); F({d}) = v; P1({d}) = v;" + (f" R({a}) = ea;" if up else "") + " }")
         elif m in ("lfsx", "lfsux"):
             up = m == "lfsux"
             L.append(f"{{ uint32_t ea = {ea_x(up)}; double v = (double)rdf32(ea); F({d}) = v; P1({d}) = v;" + (f" R({a}) = ea;" if up else "") + " }")
         elif m in ("lfd", "lfdu"):
             up = m == "lfdu"
-            L.append(f"{{ uint32_t ea = {ea_d(up)}; FU({d}) = rd64(ea);" + (f" R({a}) = ea;" if up else "") + " }")
+            op = "rd64_ram" if a in (1, 2, 13) else "rd64"
+            L.append(f"{{ uint32_t ea = {ea_d(up)}; FU({d}) = {op}(ea);" + (f" R({a}) = ea;" if up else "") + " }")
         elif m in ("lfdx", "lfdux"):
             up = m == "lfdux"
             L.append(f"{{ uint32_t ea = {ea_x(up)}; FU({d}) = rd64(ea);" + (f" R({a}) = ea;" if up else "") + " }")
         elif m in ("stfs", "stfsu"):
             up = m == "stfsu"
-            L.append(f"{{ uint32_t ea = {ea_d(up)}; wrf32(ea, (float)F({s}));" + (f" R({a}) = ea;" if up else "") + " }")
+            op = "wrf32_ram" if a in (1, 2, 13) else "wrf32"
+            L.append(f"{{ uint32_t ea = {ea_d(up)}; {op}(ea, (float)F({s}));" + (f" R({a}) = ea;" if up else "") + " }")
         elif m in ("stfsx", "stfsux"):
             up = m == "stfsux"
             L.append(f"{{ uint32_t ea = {ea_x(up)}; wrf32(ea, (float)F({s}));" + (f" R({a}) = ea;" if up else "") + " }")
         elif m in ("stfd", "stfdu"):
             up = m == "stfdu"
-            L.append(f"{{ uint32_t ea = {ea_d(up)}; wr64(ea, FU({s}));" + (f" R({a}) = ea;" if up else "") + " }")
+            op = "wr64_ram" if a in (1, 2, 13) else "wr64"
+            L.append(f"{{ uint32_t ea = {ea_d(up)}; {op}(ea, FU({s}));" + (f" R({a}) = ea;" if up else "") + " }")
         elif m in ("stfdx", "stfdux"):
             up = m == "stfdux"
             L.append(f"{{ uint32_t ea = {ea_x(up)}; wr64(ea, FU({s}));" + (f" R({a}) = ea;" if up else "") + " }")

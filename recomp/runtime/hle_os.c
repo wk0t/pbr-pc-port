@@ -28,12 +28,14 @@ typedef struct { uint64_t due; void (*fn)(void*); void* arg; int used; } event_t
 static hthread threads[MAX_THREADS];
 static int thr_hi;   /* 1 + plus grand indice de thread alloué : borne des parcours (pick_ready est appelé à chaque réveil) */
 static event_t events[MAX_EVENTS];
+static int ev_hi;    /* 1 + plus grand indice d'événement utilisé */
 static hthread* cur;
 static LPVOID host_fiber;
 static uint64_t seq_counter = 100;
 static int sched_lock;
 int sched_quit_flag;
-static ppc_ctx irq_ctx;
+static ppc_ctx irq_pool[4];
+static int irq_depth;
 const char* g_files_root = "";
 
 /* Journal : tampons de 64 Ko vidés au plus une fois par seconde, à la sortie et sur exception non gérée. L'ancienne écriture non
@@ -228,21 +230,21 @@ void det_advance(uint64_t us) { det_t += us; }
 uint64_t det_ticks(void) { det_t += 1; return det_t * 6075u / 100u; }   /* base de temps Wii 60,75 MHz */
 uint64_t host_now_us(void) {
     if (g_det) return det_t;
-    static LARGE_INTEGER f;
+    static double us_per_tick;
     LARGE_INTEGER t;
-    if (!f.QuadPart) QueryPerformanceFrequency(&f);
+    if (__builtin_expect(us_per_tick == 0.0, 0)) { LARGE_INTEGER f; QueryPerformanceFrequency(&f); us_per_tick = 1e6 / (double)f.QuadPart; }
     QueryPerformanceCounter(&t);
-    return (uint64_t)((double)t.QuadPart * 1e6 * g_speed / (double)f.QuadPart);
+    return (uint64_t)((double)t.QuadPart * us_per_tick * g_speed);
 }
-static uint64_t ticks_to_us(uint64_t t) { return (uint64_t)((double)t * 1e6 / 60750000.0); }
+static uint64_t ticks_to_us(uint64_t t) { return (uint64_t)((double)t * (1e6 / 60750000.0)); }
 
 hthread* sched_current(void) { return cur; }
-ppc_ctx* sched_current_ctx(void) { return cur ? &cur->ctx : &irq_ctx; }
+ppc_ctx* sched_current_ctx(void) { return cur ? &cur->ctx : &irq_pool[irq_depth > 0 ? irq_depth - 1 : 0]; }
 int sched_in_thread(void) { return cur != NULL; }
 
 static hthread* find_thread(uint32_t addr) {
     hthread* dead = NULL;
-    for (int i = 0; i < MAX_THREADS; i++) if (threads[i].state != TS_FREE && threads[i].addr == addr) {
+    for (int i = 0; i < thr_hi; i++) if (threads[i].state != TS_FREE && threads[i].addr == addr) {
         if (threads[i].state != TS_DEAD) return &threads[i];
         dead = &threads[i];
     }
@@ -271,7 +273,14 @@ void sched_enable_mt(void) {
 }
 void sched_post(uint64_t due, void (*fn)(void*), void* arg) {
     ev_lock();
-    for (int i = 0; i < MAX_EVENTS; i++) if (!events[i].used) { events[i] = (event_t){ due, fn, arg, 1 }; if (due < ev_min_due) ev_min_due = due; ev_unlock(); if (g_mt_events) SetEvent(sched_wake_ev); return; }
+    for (int i = 0; i < MAX_EVENTS; i++) if (!events[i].used) {
+        events[i] = (event_t){ due, fn, arg, 1 };
+        if (i + 1 > ev_hi) ev_hi = i + 1;
+        if (due < ev_min_due) ev_min_due = due;
+        ev_unlock();
+        if (g_mt_events) SetEvent(sched_wake_ev);
+        return;
+    }
     {   /* diagnostic : répartition des événements en attente */
         int n_now = 0, n_future = 0; uintptr_t f0 = 0; for (int i = 0; i < MAX_EVENTS; i++) if (events[i].used) { if (events[i].due <= host_now_us()) n_now++; else n_future++; f0 = (uintptr_t)events[i].fn; }
         hle_log("[events] pleine : %d dus, %d futurs, derniere fn=%p\n", n_now, n_future, (void*)f0);
@@ -281,7 +290,8 @@ void sched_post(uint64_t due, void (*fn)(void*), void* arg) {
 }
 void sched_unpost(void (*fn)(void*), void* arg) {
     ev_lock();
-    for (int i = 0; i < MAX_EVENTS; i++) if (events[i].used && events[i].fn == fn && events[i].arg == arg) events[i].used = 0;
+    for (int i = 0; i < ev_hi; i++) if (events[i].used && events[i].fn == fn && events[i].arg == arg) events[i].used = 0;
+    while (ev_hi > 0 && !events[ev_hi - 1].used) ev_hi--;
     ev_unlock();
 }
 
@@ -378,8 +388,9 @@ static void run_due_events(void) {
     for (;;) {
         int pick = -1; event_t e; uint64_t mn = ~0ull;
         ev_lock();
-        for (int i = 0; i < MAX_EVENTS; i++) if (events[i].used) { if (events[i].due <= now) { if (pick < 0 || events[i].due < events[pick].due) pick = i; } else if (events[i].due < mn) mn = events[i].due; }
-        if (pick >= 0) { e = events[pick]; events[pick].used = 0; }
+        int hi = ev_hi;
+        for (int i = 0; i < hi; i++) if (events[i].used) { if (events[i].due <= now) { if (pick < 0 || events[i].due < events[pick].due) pick = i; } else if (events[i].due < mn) mn = events[i].due; }
+        if (pick >= 0) { e = events[pick]; events[pick].used = 0; while (ev_hi > 0 && !events[ev_hi - 1].used) ev_hi--; }
         else ev_min_due = mn;
         ev_unlock();
         if (pick < 0) break;
@@ -402,15 +413,20 @@ uint32_t g_last_irq_fn, g_last_irq_a0;
 void irq_call(uint32_t fn, uint32_t a0, uint32_t a1, uint32_t a2) {
     if (!fn) return;
     g_last_irq_fn = fn; g_last_irq_a0 = a0;
-    static int init;
-    if (!init) { init = 1; irq_ctx.r[1] = 0x933F0000u; irq_ctx.msr = 0x8000; }
-    ppc_ctx save = irq_ctx;
-    /* r2/r13 (bases des données petites) sont constantes pour tout le programme : on reprend celles du thread. */
-    for (int i = 0; i < MAX_THREADS; i++) if (threads[i].ctx.r[13]) { irq_ctx.r[2] = threads[i].ctx.r[2]; irq_ctx.r[13] = threads[i].ctx.r[13]; break; }
-    irq_ctx.r[3] = a0; irq_ctx.r[4] = a1; irq_ctx.r[5] = a2;
-    ppc_call_addr(&irq_ctx, fn);
-    save.r[3] = irq_ctx.r[3];
-    irq_ctx = save;
+    static uint32_t s_r2, s_r13;
+    if (__builtin_expect(!s_r13, 0)) {
+        for (int i = 0; i < thr_hi; i++) if (threads[i].ctx.r[13]) { s_r2 = threads[i].ctx.r[2]; s_r13 = threads[i].ctx.r[13]; break; }
+    }
+    /* Pile de 4 contextes statiques : évite deux copies complètes de ppc_ctx (~10 Ko) à chaque interruption. */
+    int d = irq_depth < 4 ? irq_depth : 3;
+    ppc_ctx* ic = &irq_pool[d];
+    irq_depth++;
+    ic->r[1] = 0x933F0000u - (uint32_t)d * 0x4000u;
+    ic->msr = 0x8000;
+    ic->r[2] = s_r2; ic->r[13] = s_r13;
+    ic->r[3] = a0; ic->r[4] = a1; ic->r[5] = a2;
+    ppc_call_addr(ic, fn);
+    irq_depth--;
 }
 
 static VOID CALLBACK thread_proc(LPVOID p) {
@@ -448,10 +464,10 @@ void sched_run(uint32_t main_entry, uint32_t main_addr, uint32_t stack_top) {
         }
         uint64_t next = ~0ull; int any = 0;
         ev_lock();
-        for (int i = 0; i < MAX_EVENTS; i++) if (events[i].used) { any = 1; if (events[i].due < next) next = events[i].due; }
+        for (int i = 0; i < ev_hi; i++) if (events[i].used) { any = 1; if (events[i].due < next) next = events[i].due; }
         ev_unlock();
         int alive = 0;
-        for (int i = 0; i < MAX_THREADS; i++) if (threads[i].state != TS_FREE && threads[i].state != TS_DEAD) alive = 1;
+        for (int i = 0; i < thr_hi; i++) if (threads[i].state != TS_FREE && threads[i].state != TS_DEAD) { alive = 1; break; }
         if (!any) {
             if (!alive) { hle_log("tous les threads sont termines\n"); break; }
             hle_log("INTERBLOCAGE : aucun thread pret et aucun evenement. Threads :\n");

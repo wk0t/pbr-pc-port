@@ -61,10 +61,17 @@ void ppc_read_watch(uint32_t a);
 #define PPC_RW(a) ((void)0)
 #endif
 static inline __attribute__((always_inline)) uint32_t rd32(uint32_t a) { uint32_t v; PPC_RW(a); memcpy(&v, PPC_MEM(a), 4); return __builtin_bswap32(v); }
-static inline uint32_t rd16(uint32_t a) { uint16_t v; memcpy(&v, PPC_MEM(a), 2); return __builtin_bswap16(v); }
-static inline uint32_t rd8(uint32_t a) { return *PPC_MEM(a); }
-static inline uint32_t rd16s(uint32_t a) { return (uint32_t)(int32_t)(int16_t)rd16(a); }
-static inline uint64_t rd64(uint32_t a) { uint64_t v; memcpy(&v, PPC_MEM(a), 8); return __builtin_bswap64(v); }
+static inline __attribute__((always_inline)) uint32_t rd16(uint32_t a) { uint16_t v; memcpy(&v, PPC_MEM(a), 2); return __builtin_bswap16(v); }
+static inline __attribute__((always_inline)) uint32_t rd8(uint32_t a) { return *PPC_MEM(a); }
+static inline __attribute__((always_inline)) uint32_t rd16s(uint32_t a) { return (uint32_t)(int32_t)(int16_t)rd16(a); }
+static inline __attribute__((always_inline)) uint64_t rd64(uint32_t a) { uint64_t v; memcpy(&v, PPC_MEM(a), 8); return __builtin_bswap64(v); }
+/* Accès RAM directs (pile r1 et zones SDA r2/r13) : jamais en 0xCC00xxxx ni en cache verrouillé 0xE000xxxx.
+ * Supprime le branchement PPC_IS_HW, la barrière d'alias gx_hw_store et le masquage bit 29 sur ~40 % des accès mémoire. */
+static inline __attribute__((always_inline)) uint32_t rd32_ram(uint32_t a) { uint32_t v; PPC_RW(a); memcpy(&v, ppc_mem + (a & 0x1FFFFFFFu), 4); return __builtin_bswap32(v); }
+static inline __attribute__((always_inline)) uint32_t rd16_ram(uint32_t a) { uint16_t v; memcpy(&v, ppc_mem + (a & 0x1FFFFFFFu), 2); return __builtin_bswap16(v); }
+static inline __attribute__((always_inline)) uint32_t rd8_ram(uint32_t a) { return ppc_mem[a & 0x1FFFFFFFu]; }
+static inline __attribute__((always_inline)) uint32_t rd16s_ram(uint32_t a) { return (uint32_t)(int32_t)(int16_t)rd16_ram(a); }
+static inline __attribute__((always_inline)) uint64_t rd64_ram(uint32_t a) { uint64_t v; memcpy(&v, ppc_mem + (a & 0x1FFFFFFFu), 8); return __builtin_bswap64(v); }
 /* Write-gather pipe du GPU : toute écriture vers 0xCC008000 alimente le processeur de commandes GX. */
 void gx_wgpipe(uint64_t value, int size);
 #define PPC_IS_WGP(a) (((uint32_t)(a) >> 12) == 0xCC008u)
@@ -102,6 +109,12 @@ static inline __attribute__((always_inline)) void wr64(uint32_t a, uint64_t v) {
 }
 static inline __attribute__((always_inline)) float rdf32(uint32_t a) { uint32_t v = rd32(a); float f; memcpy(&f, &v, 4); return f; }
 static inline __attribute__((always_inline)) void wrf32(uint32_t a, float f) { uint32_t v; memcpy(&v, &f, 4); wr32(a, v); }
+static inline __attribute__((always_inline)) void wr32_ram(uint32_t a, uint32_t v) { PPC_WW(a, 4, v); v = __builtin_bswap32(v); memcpy(ppc_mem + (a & 0x1FFFFFFFu), &v, 4); }
+static inline __attribute__((always_inline)) void wr16_ram(uint32_t a, uint32_t v) { PPC_WW(a, 2, v & 0xFFFFu); uint16_t x = __builtin_bswap16((uint16_t)v); memcpy(ppc_mem + (a & 0x1FFFFFFFu), &x, 2); }
+static inline __attribute__((always_inline)) void wr8_ram(uint32_t a, uint32_t v) { PPC_WW(a, 1, v & 0xFFu); ppc_mem[a & 0x1FFFFFFFu] = (uint8_t)v; }
+static inline __attribute__((always_inline)) void wr64_ram(uint32_t a, uint64_t v) { PPC_WW(a, 8, v); v = __builtin_bswap64(v); memcpy(ppc_mem + (a & 0x1FFFFFFFu), &v, 8); }
+static inline __attribute__((always_inline)) float rdf32_ram(uint32_t a) { uint32_t v = rd32_ram(a); float f; memcpy(&f, &v, 4); return f; }
+static inline __attribute__((always_inline)) void wrf32_ram(uint32_t a, float f) { uint32_t v; memcpy(&v, &f, 4); wr32_ram(a, v); }
 
 #define R(n) (c->r[n])
 #define F(n) (c->f[n].d)
@@ -118,17 +131,19 @@ void ppc_unimplemented(ppc_ctx* c, uint32_t addr, uint32_t raw);
 uint64_t ppc_timebase(void);
 
 /* --- registre de conditions --- */
-static inline void ppc_set_cr(ppc_ctx* c, int f, int lt, int gt, int eq) {
-    c->cr[4 * f] = (uint8_t)lt; c->cr[4 * f + 1] = (uint8_t)gt; c->cr[4 * f + 2] = (uint8_t)eq; c->cr[4 * f + 3] = c->xer_so;
+static inline __attribute__((always_inline)) void ppc_set_cr(ppc_ctx* c, int f, int lt, int gt, int eq) {
+    uint32_t w = (uint32_t)(uint8_t)lt | ((uint32_t)(uint8_t)gt << 8) | ((uint32_t)(uint8_t)eq << 16) | ((uint32_t)c->xer_so << 24);
+    memcpy(&c->cr[4 * f], &w, 4);
 }
-static inline void ppc_cmp_s(ppc_ctx* c, int f, int32_t a, int32_t b) { ppc_set_cr(c, f, a < b, a > b, a == b); }
-static inline void ppc_cmp_u(ppc_ctx* c, int f, uint32_t a, uint32_t b) { ppc_set_cr(c, f, a < b, a > b, a == b); }
-static inline uint32_t ppc_rc(ppc_ctx* c, uint32_t v) { ppc_set_cr(c, 0, (int32_t)v < 0, (int32_t)v > 0, v == 0); return v; }
+static inline __attribute__((always_inline)) void ppc_cmp_s(ppc_ctx* c, int f, int32_t a, int32_t b) { ppc_set_cr(c, f, a < b, a > b, a == b); }
+static inline __attribute__((always_inline)) void ppc_cmp_u(ppc_ctx* c, int f, uint32_t a, uint32_t b) { ppc_set_cr(c, f, a < b, a > b, a == b); }
+static inline __attribute__((always_inline)) uint32_t ppc_rc(ppc_ctx* c, uint32_t v) { ppc_set_cr(c, 0, (int32_t)v < 0, (int32_t)v > 0, v == 0); return v; }
 static inline __attribute__((always_inline)) void ppc_fcmp(ppc_ctx* c, int f, double a, double b) {
     int un = isnan(a) || isnan(b);
-    ppc_set_cr(c, f, !un && a < b, !un && a > b, !un && a == b);
-    c->cr[4 * f + 3] = (uint8_t)un;
-    c->fpscr = (c->fpscr & ~0xF000u) | ((uint32_t)(!un && a < b) << 15) | ((uint32_t)(!un && a > b) << 14) | ((uint32_t)(!un && a == b) << 13) | ((uint32_t)un << 12);
+    uint32_t lt = (uint32_t)(!un && a < b), gt = (uint32_t)(!un && a > b), eq = (uint32_t)(!un && a == b);
+    uint32_t w = lt | (gt << 8) | (eq << 16) | ((uint32_t)un << 24);
+    memcpy(&c->cr[4 * f], &w, 4);
+    c->fpscr = (c->fpscr & ~0xF000u) | (lt << 15) | (gt << 14) | (eq << 13) | ((uint32_t)un << 12);
 }
 static inline uint32_t ppc_mfcr(const ppc_ctx* c) { uint32_t v = 0; for (int i = 0; i < 32; i++) v = (v << 1) | (c->cr[i] & 1); return v; }
 static inline void ppc_mtcrf(ppc_ctx* c, uint32_t crm, uint32_t v) {
@@ -136,15 +151,15 @@ static inline void ppc_mtcrf(ppc_ctx* c, uint32_t crm, uint32_t v) {
 }
 
 /* --- entiers --- */
-static inline uint32_t ppc_rotl(uint32_t v, uint32_t n) { n &= 31; return n ? (v << n) | (v >> (32 - n)) : v; }
-static inline uint32_t ppc_mask(uint32_t mb, uint32_t me) {
+static inline __attribute__((always_inline)) uint32_t ppc_rotl(uint32_t v, uint32_t n) { n &= 31; return n ? (v << n) | (v >> (32 - n)) : v; }
+static inline __attribute__((always_inline)) uint32_t ppc_mask(uint32_t mb, uint32_t me) {
     uint32_t a = 0xFFFFFFFFu >> mb, b = 0xFFFFFFFFu << (31 - me);
     return mb <= me ? (a & b) : (a | b);
 }
-static inline uint32_t ppc_addc(ppc_ctx* c, uint32_t a, uint32_t b) { uint64_t t = (uint64_t)a + b; c->xer_ca = (uint8_t)(t >> 32); return (uint32_t)t; }
-static inline uint32_t ppc_adde(ppc_ctx* c, uint32_t a, uint32_t b) { uint64_t t = (uint64_t)a + b + c->xer_ca; c->xer_ca = (uint8_t)(t >> 32); return (uint32_t)t; }
-static inline uint32_t ppc_subfc(ppc_ctx* c, uint32_t a, uint32_t b) { uint64_t t = (uint64_t)(~a) + b + 1; c->xer_ca = (uint8_t)(t >> 32); return (uint32_t)t; }
-static inline uint32_t ppc_subfe(ppc_ctx* c, uint32_t a, uint32_t b) { uint64_t t = (uint64_t)(~a) + b + c->xer_ca; c->xer_ca = (uint8_t)(t >> 32); return (uint32_t)t; }
+static inline __attribute__((always_inline)) uint32_t ppc_addc(ppc_ctx* c, uint32_t a, uint32_t b) { uint64_t t = (uint64_t)a + b; c->xer_ca = (uint8_t)(t >> 32); return (uint32_t)t; }
+static inline __attribute__((always_inline)) uint32_t ppc_adde(ppc_ctx* c, uint32_t a, uint32_t b) { uint64_t t = (uint64_t)a + b + c->xer_ca; c->xer_ca = (uint8_t)(t >> 32); return (uint32_t)t; }
+static inline __attribute__((always_inline)) uint32_t ppc_subfc(ppc_ctx* c, uint32_t a, uint32_t b) { uint64_t t = (uint64_t)(~a) + b + 1; c->xer_ca = (uint8_t)(t >> 32); return (uint32_t)t; }
+static inline __attribute__((always_inline)) uint32_t ppc_subfe(ppc_ctx* c, uint32_t a, uint32_t b) { uint64_t t = (uint64_t)(~a) + b + c->xer_ca; c->xer_ca = (uint8_t)(t >> 32); return (uint32_t)t; }
 static inline uint32_t ppc_addme(ppc_ctx* c, uint32_t a) { return ppc_adde(c, a, 0xFFFFFFFFu); }
 static inline uint32_t ppc_subfme(ppc_ctx* c, uint32_t a) { return ppc_subfe(c, a, 0xFFFFFFFFu); }
 static inline uint32_t ppc_addze(ppc_ctx* c, uint32_t a) { return ppc_adde(c, a, 0); }
@@ -165,7 +180,7 @@ static inline uint32_t ppc_sraw(ppc_ctx* c, uint32_t a, uint32_t n) {
     c->xer_ca = (uint8_t)(s < 0 && n && (a & ((1u << n) - 1)) != 0);
     return (uint32_t)(s >> n);
 }
-static inline uint32_t ppc_cntlzw(uint32_t a) { return a ? (uint32_t)__builtin_clz(a) : 32u; }
+static inline __attribute__((always_inline)) uint32_t ppc_cntlzw(uint32_t a) { return a ? (uint32_t)__builtin_clz(a) : 32u; }
 static inline void ppc_tw(ppc_ctx* c, uint32_t to, uint32_t a, uint32_t b, uint32_t addr, uint32_t raw) {
     int32_t sa = (int32_t)a, sb = (int32_t)b;
     if (((to & 16) && sa < sb) || ((to & 8) && sa > sb) || ((to & 4) && a == b) || ((to & 2) && a < b) || ((to & 1) && a > b))
@@ -173,8 +188,8 @@ static inline void ppc_tw(ppc_ctx* c, uint32_t to, uint32_t a, uint32_t b, uint3
 }
 
 /* --- virgule flottante --- */
-static inline double ppc_sgl(double x) { return (double)(float)x; }
-static inline uint64_t ppc_fctiw(double x, int toward_zero) {
+static inline __attribute__((always_inline)) double ppc_sgl(double x) { return (double)(float)x; }
+static inline __attribute__((always_inline)) uint64_t ppc_fctiw(double x, int toward_zero) {
     int32_t v;
     if (isnan(x)) v = INT32_MIN;
     else {
@@ -183,7 +198,7 @@ static inline uint64_t ppc_fctiw(double x, int toward_zero) {
     }
     return 0xFFF8000000000000ull | (uint32_t)v;
 }
-static inline double ppc_fsel(double a, double b, double cc) { return a >= 0.0 ? cc : b; }
+static inline __attribute__((always_inline)) double ppc_fsel(double a, double b, double cc) { return a >= 0.0 ? cc : b; }
 static inline double ppc_fres(double x) { return (double)(1.0f / (float)x); }
 static inline double ppc_frsqrte(double x) { return 1.0 / sqrt(x); }
 

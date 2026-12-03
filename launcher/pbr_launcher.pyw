@@ -88,7 +88,7 @@ CRTS = [("Désactivé", 0), ("Scanlines fines", 1), ("Écran CRT (grille + vigne
 ASPECTS = [
     ("Format conservé (4:3 ou 16:9)", 0),
     ("Étiré à la fenêtre", 1),
-    ("Pixels entiers (multiples exacts)", 2),
+    ("Pixels entiers (bordures noires possibles)", 2),
 ]
 LANGS = [("Anglais", 1), ("Allemand", 2), ("Français", 3), ("Espagnol", 4), ("Italien", 5), ("Néerlandais", 6)]
 SOUNDS = [("Mono", 0), ("Stéréo", 1), ("Surround", 2)]

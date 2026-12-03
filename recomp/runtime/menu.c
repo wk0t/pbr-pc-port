@@ -17,10 +17,11 @@ Settings g_set = {
     1, 0, 0, 1, 100, 0, 0, 1, 0, 0, 2, 3, 1, 0, 0, 0, 0, 0, 0, 100, 100, 100, 100, 0, 0,
     0, 60, 0, 0, 0, 100, 0, 1
 };
-int g_paused;
+volatile int g_paused;
 volatile int g_bg_paused;
-int g_menu_open;
-extern int g_input_blocked, g_uncapped, g_audio_volume, g_audio_silent, g_reverb;
+volatile int g_menu_open;
+extern volatile int g_input_blocked;
+extern int g_uncapped, g_audio_volume, g_audio_silent, g_reverb;
 extern uint8_t platform_keys[256], platform_latch[8];
 int platform_wheel_take(void);
 int platform_mouse(int* x, int* y);
@@ -311,7 +312,16 @@ static void value_text(int i, char* out, size_t n) {
     }
 }
 
-static void close_menu(void) { g_menu_open = 0; g_paused = 0; g_input_blocked = 2; show_help = 0; settings_save(); }   /* 2 : le jeu reste sourd jusqu'au relâchement des touches (sinon Échap ouvrirait le menu HOME) */
+static unsigned long long held_since[256]; static int pad_prev;
+static unsigned long long close_us;
+static void close_menu(void) {
+    g_menu_open = 0; g_paused = 0; g_input_blocked = 2; show_help = 0;
+    close_us = host_now_us();
+    memset(held_since, 0, sizeof held_since);
+    memset(platform_latch, 0, sizeof platform_latch);
+    pad_prev = 0;
+    settings_save();
+}   /* 2 : le jeu reste sourd jusqu'au relâchement des touches (borné à 400 ms) */
 static void open_menu(void) { g_menu_open = 1; g_paused = 1; g_input_blocked = 1; sel = 0; show_help = 0; top = 0; layout_build(); ensure_visible(); }
 void menu_toggle(void) { if (g_menu_open) close_menu(); else open_menu(); }
 
@@ -368,7 +378,6 @@ static void activate(int i, int dir) {
     }
 }
 
-static unsigned long long held_since[256]; static int pad_prev;
 static int key_edge(int vk, int repeat) {   /* appui + répétition automatique (400 ms puis 70 ms) */
     static unsigned long long last[256];
     unsigned long long now = host_now_us();
@@ -503,7 +512,7 @@ void menu_present(int w, int h) {
         static const uint8_t used[] = { 0x1B, 0x0D, 0x20, 0x25, 0x26, 0x27, 0x28, 1, 2, 4 };
         int any = 0; for (size_t i = 0; i < sizeof used; i++) any |= platform_keys[used[i]];
         unsigned short pb2 = 0; if (input_pad0_raw(&pb2)) any |= (pb2 & 0xF03F) != 0;
-        if (!any) g_input_blocked = 0;
+        if (!any || (close_us && host_now_us() - close_us > 400000ULL)) g_input_blocked = 0;
     }
     int fps_on = g_set.show_fps && !g_paused;
     static unsigned long long t0; static int frames; static int fps_shown; static float ft_ms; unsigned long long now = host_now_us();

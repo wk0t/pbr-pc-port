@@ -17,8 +17,8 @@ static size_t stream_len;
 
 void gx_init_state(void) { memset(&gx, 0, sizeof gx); stream_len = 0; }
 
-static uint32_t be32(const uint8_t* p) { return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3]; }
-static uint16_t be16(const uint8_t* p) { return (uint16_t)((p[0] << 8) | p[1]); }
+static inline __attribute__((always_inline)) uint32_t be32(const uint8_t* p) { uint32_t v; memcpy(&v, p, 4); return __builtin_bswap32(v); }
+static inline __attribute__((always_inline)) uint16_t be16(const uint8_t* p) { uint16_t v; memcpy(&v, p, 2); return __builtin_bswap16(v); }
 
 /* ---- taille des sommets d'après VCD/VAT --------------------------------------- */
 
@@ -104,7 +104,7 @@ static void raise_irq(uint32_t handler, uint32_t status_bit) {
     } else { if (status_bit) wr16(0xCC00100Au, (uint16_t)(rd16(0xCC00100Au) | (uint16_t)status_bit)); sched_post(host_now_us(), deliver_irq, (void*)(uintptr_t)handler); }
 }
 
-static void bp_write(uint32_t word) {
+static inline void bp_write(uint32_t word) {
     uint32_t reg = word >> 24, val = word & 0xFFFFFF;
     gx.bp_writes++;
     if (gx.bp[reg] != val) gx.bp_ver++;
@@ -124,9 +124,12 @@ static void bp_write(uint32_t word) {
 
 typedef struct { char t; int depth; uint32_t a, b, c; } hist_t;
 static hist_t hist[64]; static unsigned hist_pos;
-static void hist_add(char t, int depth, uint32_t a, uint32_t b, uint32_t c) { hist_t* h = &hist[hist_pos++ & 63]; h->t = t; h->depth = depth; h->a = a; h->b = b; h->c = c; }
+static inline void hist_add(char t, int depth, uint32_t a, uint32_t b, uint32_t c) {
+    if (__builtin_expect(!PBR_ENVF("PBR_GXRAW"), 1)) return;
+    hist_t* h = &hist[hist_pos++ & 63]; h->t = t; h->depth = depth; h->a = a; h->b = b; h->c = c;
+}
 static int g_depth;
-static void cp_write(uint32_t reg, uint32_t val) {
+static inline void cp_write(uint32_t reg, uint32_t val) {
     hist_add('C', g_depth, reg, val, 0);
     gx.cp_writes++;
     if (reg == 0x30) gx.mat_a = val;
@@ -143,10 +146,12 @@ static void cp_write(uint32_t reg, uint32_t val) {
 }
 
 /* Chargement indexé XF : copie `len` mots depuis un tableau en mémoire vers la mémoire XF. */
-static void xf_indexed(int array, uint32_t word) {
+static inline void xf_indexed(int array, uint32_t word) {
     uint32_t index = word >> 16, len = ((word >> 12) & 0xF) + 1, addr = word & 0xFFF;
-    uint32_t base = gx.arr_base[12 + array] + index * gx.arr_stride[12 + array];
-    for (uint32_t i = 0; i < len; i++) if (addr + i < 0x1100) gx.xf[addr + i] = rd32(base + 4 * i);
+    uint32_t base = (gx.arr_base[12 + array] + index * gx.arr_stride[12 + array]) & 0x1FFFFFFFu;
+    const uint8_t* src = ppc_mem + base;
+    uint32_t end = addr + len <= 0x1100u ? len : (addr < 0x1100u ? 0x1100u - addr : 0u);
+    for (uint32_t i = 0; i < end; i++) gx.xf[addr + i] = be32(src + 4 * i);
     if (addr + len > 0x600) gx.xf_ver++;
     gx.xf_writes += len;
 }
@@ -272,18 +277,28 @@ int gx_hw_store(uint32_t a, uint64_t v, int size) {
 void gx_wgpipe(uint64_t v, int size) {
     if (!cpu_linked) {   /* enregistrement d'une liste d'affichage : les octets vont en mémoire */
         if (pi_wr + (uint32_t)size > pi_end && pi_end > pi_base) pi_wr = pi_base;
-        for (int i = size - 1; i >= 0; i--) { uint32_t dst = 0x80000000u | pi_wr; *PPC_MEM(dst) = (uint8_t)(v >> (8 * i)); pi_wr++; }   /* PPC_MEM évalue son argument deux fois */
+        uint8_t* dst = ppc_mem + (pi_wr & 0x1FFFFFFFu);
+        if (size == 4) { uint32_t x = __builtin_bswap32((uint32_t)v); memcpy(dst, &x, 4); }
+        else if (size == 2) { uint16_t x = __builtin_bswap16((uint16_t)v); memcpy(dst, &x, 2); }
+        else if (size == 1) { dst[0] = (uint8_t)v; }
+        else { uint64_t x = __builtin_bswap64(v); memcpy(dst, &x, 8); }
+        pi_wr += (uint32_t)size;
         pi_shadow_wr();
         return;
     }
     if (gp_active()) { gp_push(v, size); return; }   /* fil GP : les octets sont interprétés par gp_feed() sur l'autre fil */
-    uint8_t b[8]; for (int i = 0; i < size; i++) b[i] = (uint8_t)(v >> (8 * (size - 1 - i)));
+    uint8_t b[8];
+    if (size == 4) { uint32_t x = __builtin_bswap32((uint32_t)v); memcpy(b, &x, 4); }
+    else if (size == 2) { uint16_t x = __builtin_bswap16((uint16_t)v); memcpy(b, &x, 2); }
+    else if (size == 1) { b[0] = (uint8_t)v; }
+    else { uint64_t x = __builtin_bswap64(v); memcpy(b, &x, 8); }
     gp_feed(b, (size_t)size);
 }
 /* Interprétation d'octets du flux GP (fil CPU en mode synchrone, fil GP sinon). */
 static void gp_parse_stream(void);
-/* Anneau de diagnostic des derniers octets du flux (raw_dump) : copie par blocs au lieu d'une boucle octet par octet. */
+/* Anneau de diagnostic des derniers octets du flux (raw_dump) : actif uniquement sous PBR_GXRAW=1 pour éviter de recopier tout le flux GX. */
 static void raw_put(const uint8_t* in, size_t k) {
+    if (__builtin_expect(!PBR_ENVF("PBR_GXRAW"), 1)) return;
     if (k > 65536) { raw_pos += (unsigned)(k - 65536); in += k - 65536; k = 65536; }
     size_t i0 = raw_pos & 65535u, first = 65536 - i0 < k ? 65536 - i0 : k;
     memcpy(raw_ring + i0, in, first); memcpy(raw_ring, in + first, k - first);

@@ -36,7 +36,7 @@ static int wheel_ticks;
 int platform_wheel_take(void) { int t = wheel_ticks; wheel_ticks = 0; return t; }
 
 /* Plein écran sans bordure (F11 ou Alt+Entrée). */
-static int fullscreen; static WINDOWPLACEMENT saved_place;
+static int fullscreen; static WINDOWPLACEMENT saved_place; static LONG saved_exstyle; static int have_saved_place;
 static volatile int g_monitor_hz = 60, g_swap_interval_ok, g_vsync_locked;
 static void update_monitor_hz(void) {
     if (!hwnd) return;
@@ -71,16 +71,25 @@ static void toggle_fullscreen(void) {
     if (!hwnd) return;
     if (!fullscreen) {
         MONITORINFO mi; memset(&mi, 0, sizeof mi); mi.cbSize = sizeof mi;
-        GetWindowPlacement(hwnd, &saved_place);
+        saved_place.length = sizeof saved_place;
+        have_saved_place = GetWindowPlacement(hwnd, &saved_place) != 0;
+        saved_exstyle = GetWindowLongA(hwnd, GWL_EXSTYLE);
         if (GetMonitorInfoA(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mi)) {
+            int mw = mi.rcMonitor.right - mi.rcMonitor.left;
+            int mh = mi.rcMonitor.bottom - mi.rcMonitor.top;
             SetWindowLongA(hwnd, GWL_STYLE, WS_POPUP | WS_VISIBLE);
-            SetWindowPos(hwnd, HWND_TOP, mi.rcMonitor.left, mi.rcMonitor.top, mi.rcMonitor.right - mi.rcMonitor.left, mi.rcMonitor.bottom - mi.rcMonitor.top, SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+            SetWindowLongA(hwnd, GWL_EXSTYLE, saved_exstyle & ~(WS_EX_DLGMODALFRAME | WS_EX_WINDOWEDGE | WS_EX_CLIENTEDGE | WS_EX_STATICEDGE));
+            SetWindowPos(hwnd, HWND_TOP, mi.rcMonitor.left, mi.rcMonitor.top, mw, mh, SWP_NOOWNERZORDER | SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+            if (mw > 0 && mh > 0) { win_w = mw; win_h = mh; }
             fullscreen = 1;
         }
     } else {
         SetWindowLongA(hwnd, GWL_STYLE, WS_OVERLAPPEDWINDOW | WS_VISIBLE);
-        SetWindowPlacement(hwnd, &saved_place);
-        SetWindowPos(hwnd, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+        SetWindowLongA(hwnd, GWL_EXSTYLE, saved_exstyle);
+        if (have_saved_place) SetWindowPlacement(hwnd, &saved_place);
+        SetWindowPos(hwnd, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+        RECT cr;
+        if (GetClientRect(hwnd, &cr) && cr.right > 0 && cr.bottom > 0) { win_w = cr.right; win_h = cr.bottom; }
         fullscreen = 0;
     }
     update_monitor_hz();
@@ -188,7 +197,12 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
 }
 
 int platform_init(void) {
-    SetProcessDPIAware();   /* coordonnées souris en pixels réels : pointeur IR exact sur écrans à mise à l'échelle */
+    {   /* Per-Monitor DPI v2 si disponible (Windows 10+), sinon SetProcessDPIAware : plein écran et pointeur IR exacts sur tout écran */
+        typedef BOOL (WINAPI* PFN_SetDpiCtx)(HANDLE);
+        HMODULE u32 = GetModuleHandleA("user32.dll");
+        PFN_SetDpiCtx fn = u32 ? (PFN_SetDpiCtx)(void*)GetProcAddress(u32, "SetProcessDpiAwarenessContext") : NULL;
+        if (!fn || !fn((HANDLE)(intptr_t)-4)) SetProcessDPIAware();
+    }
     WNDCLASSA wc = {0};
     wc.lpfnWndProc = wndproc; wc.hInstance = GetModuleHandleA(NULL); wc.lpszClassName = "PBRRecomp";
     wc.hCursor = LoadCursor(NULL, IDC_ARROW);

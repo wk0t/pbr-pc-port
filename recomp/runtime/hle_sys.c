@@ -82,6 +82,32 @@ HLE(OSPanic) {
 }
 HLE(OSFatal) { hle_log("[OSFatal] message fatal du jeu (lr=%08X)\n", c->lr); hle_log_flush(); abort(); }
 
+/* Retour au menu Wii / extinction / réinitialisation (appelés par le menu HOME de la console) :
+ * le code Wii d'origine termine sur PPCHalt() et gelait le jeu définitivement. */
+void sched_quit(void);
+HLE(OSReturnToMenu) { (void)c; hle_log("[os] OSReturnToMenu -> fermeture propre\n"); sched_quit(); }
+HLE(OSShutdownSystem) { (void)c; hle_log("[os] OSShutdownSystem -> fermeture propre\n"); sched_quit(); }
+HLE(OSResetSystem) { (void)c; hle_log("[os] OSResetSystem -> fermeture propre\n"); sched_quit(); }
+HLE(OSRestart) {
+    (void)c;
+    extern int g_det, g_show_window;
+    hle_log("[os] OSRestart -> redemarrage du jeu\n");
+    if (!g_det && g_show_window) {
+        char exe[MAX_PATH];
+        if (GetModuleFileNameA(NULL, exe, MAX_PATH) > 0) {
+            char* cmd = _strdup(GetCommandLineA());
+            STARTUPINFOA si; PROCESS_INFORMATION pi;
+            memset(&si, 0, sizeof si); si.cb = sizeof si;
+            memset(&pi, 0, sizeof pi);
+            if (cmd && CreateProcessA(exe, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) {
+                CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+            }
+            free(cmd);
+        }
+    }
+    sched_quit();
+}
+
 /* ------------------------------------------------------------------ VI */
 
 int g_uncapped;
@@ -92,7 +118,7 @@ static uint64_t vi_due;
 unsigned g_vi_behind_n, g_drawdone_n;   /* retraces retardés (GP en retard), jetons « draw done » : journal [perf] */
 static int vi_running;
 
-extern int g_paused;
+extern volatile int g_paused;
 /* Un seul retrace en attente à la fois, repéré par une génération : un retrace devenu caduc (remplacé par un autre) est ignoré. Quand le GP a
  * une image de retard, le retrace n'est plus reprogrammé toutes les 500 µs (attente active du planificateur, qui ralentissait le fil GP sur
  * un cœur partagé) : le fil GP le relance dès qu'il termine une image (vi_gp_frame_done), avec un repli à 4 ms. */
