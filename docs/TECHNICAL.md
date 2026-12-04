@@ -13,20 +13,18 @@
 
 | File | Role |
 | --- | --- |
-| `ppc.h`, `ppc_rt.c` | guest memory (MEM1 24 MB + MEM2 64 MB mapped at fixed host offsets), helpers, time base (60.75 MHz, anchored to the console clock) |
-| `boot.c`, `hle.h` | UTF-8/Win32 Wide Unicode file & argv helpers (`pbr_fopen`, `pbr_mkdir`, `CommandLineToArgvW`), CLI flags, watchdog |
-| `hle_os.c` | OS threads as fibers, alarms, interrupts, scheduler |
-| `hle_sys.c` | VI retrace, DVD (reads extracted files), timing, F2 2× fast-forward |
-| `gx.c`, `gp_thread.c` | GX command FIFO parser, optional dedicated GPU thread, > 60 FPS interpolated presentation loop |
-| `gx_render.c`, `postfx_glsl.h` | GX → OpenGL 3.3: vertex transform & lighting on CPU, integer TEV GLSL, **hardware MSAA (2x/4x/8x)** on EFB, EFB copies (lazy write-back), fog, indirect textures, **FSR 1 / NIS / CAS / SGSR v1 / Temporal TSR**, **FXAA 3.11 / SMAA**, depth **SSAO**, **ACES / Reinhard / Pokétopia ToneMap**, Vibrance, **CRT**, **GPU Bidirectional Optical-Flow Frame Generation (> 60 FPS)**, persistent shader cache |
-| `ax_mixer.c`, `ax_aux.c`, `hle_audio.c`, `audio_out.c` | the game's AX library runs as is; DSP command list interpreted on host (ADPCM, mixing, aux reverb), waveOut output |
-| `hle_input.c` | KPAD/WPAD: mouse pointer, keyboard, gamepads 1–4 (XInput + DirectInput), **XInput rumble (`WPADControlMotor`)**, remappable `pbr-padmap.cfg`, `--padlist` |
-| `mods.c`, `mods.h` | XXH64 texture replacement from folders (`mods/textures/`) **and `.otr`/`.o2r`/`.zip` archives** (Store + RFC1951 Deflate), Windows WIC PNG load & save (`F12` screenshots) |
-| `hle_nand.c` | NAND file API on a host folder (`build/recomp/nand`), plus local `nwc24msg.cfg` synthesis under `--net` |
-| `hle_misc.c` | system configuration (SC: language, sound mode, aspect ratio), IOS/NCD/IPC network emulation under `--net` |
-| `hle_dwc.c` | Winsock2 UDP HLE for 29 DWC functions (LAN broadcast, localhost `27900–27907`, `--net-peer` unicast, 1.5 s keepalive, 12 s timeout) |
-| `hle_ds.c` | Gen 4 DS `.sav`/`.dsv` (Diamond/Pearl/Platinum/HG/SS) virtual DS Copy Pokémon HLE (`WiFiMPDL` → `WiFiMP` → `pseudo:savedata/*`) |
-| `menu.c`, `platform.c` | in-game settings menu (F1), F2 fast-forward, F3 Telemetry HUD, F12 PNG screenshots, window, VSync & high-refresh presentation |
+| `ppc.h`, `ppc_rt.c` | guest memory (MEM1 24 MB + MEM2 64 MB mapped at fixed host offsets), fast direct RAM helpers (`rd*_ram`/`wr*_ram`), time base (60.75 MHz) |
+| `pal.h`, `fiber_asm.S`, `fiber_posix.c` | lightweight Platform Abstraction Layer (`pbr_rdtsc`, sleep/yield/pause) and x86_64 SysV + aarch64 AAPCS64 assembly fiber switcher for Linux/macOS/Android |
+| `boot.c`, `hle.h` | UTF-8/Win32 Wide Unicode file & argv helpers (`pbr_fopen`, `pbr_mkdir`, `CommandLineToArgvW`), 54 CLI/config flags, MMCSS `"Games"`, watchdog |
+| `hle_os.c`, `hle_fast.c` | OS threads as fibers (Win32 Fibers or `fiber_asm.S`), alarms, interrupts, scheduler + bit-exact native C HLEs (`memcpy`/`memset`/string/cache/PSMTX/PSVEC/GXProject/GXLoadMtx/LightObj/`AXFXReverbHiExpCallback`) |
+| `hle_sys.c` | VI retrace, DVD (reads extracted files), timing, configurable F2 fast-forward (2x/3x/4x/Unlimited), clean `OSReturnToMenu`/`OSRestart`/`OSShutdownSystem` |
+| `gx.c`, `gp_thread.c` | fast inline GX command FIFO parser (`gx_wgpipe_bytes`), dedicated GPU thread (MMCSS `"Games"`), low-latency GPU sync, > 60 FPS interpolated presentation loop |
+| `gx_render.c`, `postfx_glsl.h` | GX → OpenGL 3.3 / GLES 3.2: CPU vertex transform & lighting, integer TEV GLSL, AVX2 `hash_mem`, hardware MSAA (2x/4x/8x), EFB copies, fog, indirect textures, **FSR 1 / NIS / CAS / SGSR v1 / Temporal TSR / Lanczos-3**, **FXAA 3.11 / SMAA**, **SSAO**, **3-pass Bloom**, **Debanding**, **ACES/Reinhard/Pokétopia ToneMap**, **Colorblind LMS**, **Vignette/Film Grain**, **CRT**, **GPU Optical-Flow Frame Generation (> 60 FPS)**, persistent shader cache |
+| `ax_mixer.c`, `ax_aux.c`, `hle_audio.c`, `audio_out.c`, `audio_sdl.c` | game AX library + host DSP mixer (ADPCM, native float reverb on async aux thread), waveOut (Windows) or SDL2 (POSIX/Android) output with latency buffer, Mid/Side stereo width & soft peak limiter |
+| `hle_input.c` | KPAD/WPAD (including full HOME/Options sync/speaker/motor/info HLE): mouse pointer, keyboard, gamepads 1–4 (XInput + DirectInput / SDL2), adjustable rumble strength, right-stick sensitivity, deadzone, invert Y, remappable `pbr-padmap.cfg`, `--padlist` |
+| `mods.c`, `mods.h` | XXH64 texture replacement from folders (`mods/textures/`) and `.otr`/`.o2r`/`.zip` archives (Store + RFC1951 Deflate), Windows WIC / portable pure-C PNG codec (`F12` screenshots) |
+| `hle_nand.c`, `hle_misc.c`, `hle_dwc.c`, `hle_ds.c` | NAND host storage, SC/IOS/NCD/IPC emulation, Winsock2/BSD UDP DWC multiplayer (29 functions), Gen 4 DS `.sav`/`.dsv` Copy Pokémon HLE |
+| `menu.c`, `platform.c`, `platform_sdl.c` | redesigned 7-tab in-game F1 menu (GDI ClearType on Windows, built-in 5×7 font on POSIX/Android), 60-frame frametime graph HUD, toasts, Per-Monitor DPI v2, Dark Title Bar, multi-monitor fullscreen, `ClipCursor`, VSync & high-refresh presentation |
 
 ## Determinism and tests
 

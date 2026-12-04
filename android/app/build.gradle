@@ -1,0 +1,56 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.wk0t.pbr'
+    compileSdk 34
+    ndkVersion '26.3.11579264'
+
+    defaultConfig {
+        applicationId 'com.wk0t.pbr'
+        minSdk 26
+        targetSdk 34
+        versionCode 150
+        versionName '1.5.0'
+
+        ndk {
+            abiFilters 'arm64-v8a', 'x86_64'
+        }
+
+        externalNativeBuild {
+            cmake {
+                arguments '-DANDROID_STL=c++_shared',
+                          "-DPBR_GEN_DIR=${rootProject.projectDir}/../build/recomp/gen",
+                          "-DSDL2_SRC_DIR=${project.findProperty('SDL2_DIR') ?: System.getenv('SDL2_DIR') ?: ''}"
+                cFlags '-O2 -fno-strict-aliasing -fno-math-errno -DPBR_GLES=1'
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+        }
+        debug {
+            debuggable true
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path 'src/main/cpp/CMakeLists.txt'
+            version '3.22.1'
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'androidx.appcompat:appcompat:1.7.0'
+}

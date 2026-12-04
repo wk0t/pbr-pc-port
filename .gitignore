@@ -20,3 +20,7 @@ vcruntime140_1.dll
 /runtime/
 /mods/
 /screenshots/
+android/.gradle/
+android/app/build/
+android/local.properties
+cmake-build-*/

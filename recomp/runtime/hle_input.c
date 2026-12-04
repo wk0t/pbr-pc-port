@@ -177,12 +177,9 @@ static void auto_update(void) {
 
 int input_reads_count(void) { return reads; }
 
-/* === Manettes : XInput + DirectInput (toute manette reconnue par Windows), mapping personnalisable ===
- * Fichier pbr-padmap.cfg (meme dossier que pbr-settings.cfg) :
- *   pad0.A = btn0        pad1.UP = axis1-       pad2.PLUS = pov0
- * Actions : A B ONE TWO PLUS MINUS HOME UP DOWN LEFT RIGHT. Sources : btn0..btn127, pov0..pov7,
- * axis0+ axis0- .. axis5+ axis5- (0=X 1=Y 2=Z/gachette 3=RX 4=RY 5=RZ/gachette), lt, rt, none.
- * Si le fichier definit une action d'une manette, il remplace la source par defaut de cette action. */
+/* === Manettes : Windows (XInput + DirectInput + pbr-padmap.cfg) ; Linux/macOS/Android (SDL2 GameController + tactile) === */
+#include "pal.h"
+#ifdef _WIN32
 #include <windows.h>
 #include <sys/stat.h>
 #include <dinput.h>
@@ -540,6 +537,36 @@ static void pad_stick_r(const Pad* p, float* sx, float* sy) {
     if (p->is_di) { *sx = p->di.lRx / 32768.0f; *sy = -p->di.lRy / 32768.0f; }
     else { *sx = p->x.rx / 32768.0f; *sy = -p->x.ry / 32768.0f; }
 }
+#else /* POSIX / SDL2 / Android */
+typedef struct {
+    int present;
+    uint32_t buttons;
+    float lx, ly, rx, ry;
+} Pad;
+static int gamepad_state(int idx, Pad* out) {
+    memset(out, 0, sizeof *out);
+    if (!platform_sdl_get_pad(idx, &out->buttons, &out->lx, &out->ly, &out->rx, &out->ry)) return 0;
+    out->present = 1;
+    return 1;
+}
+static uint32_t pad_buttons(int idx, const Pad* p) {
+    (void)idx;
+    if (!p->present) return 0;
+    uint32_t m = p->buttons;
+    if (p->lx < -0.45f) m |= B_LEFT;
+    if (p->lx >  0.45f) m |= B_RIGHT;
+    if (p->ly < -0.45f) m |= B_UP;
+    if (p->ly >  0.45f) m |= B_DOWN;
+    return m;
+}
+static void pad_stick_r(const Pad* p, float* sx, float* sy) { *sx = p->rx; *sy = p->ry; }
+void input_padlist(void) {
+    printf("Manettes : gestion native SDL2 GameController (jusqu'a 4 manettes).\n");
+    fflush(stdout);
+}
+extern uint8_t platform_latch[8];
+static int gp_pointer_on[4]; static float gp_px[4], gp_py[4];
+#endif
 
 /* Canal 0 : clavier + souris + manette 1 ; canaux 1 à 3 : manettes 2 à 4 (XInput). */
 static uint32_t current_buttons(int chan) {
@@ -633,11 +660,14 @@ HLE(KPADRead) {
             if (chan == 0 && on && (px != last_mx || py != last_my)) { gp_pointer_on[0] = 0; last_mx = px; last_my = py; }
             if (have_pad) {
                 float sx, sy; pad_stick_r(&pad0, &sx, &sy);
-                if (sx > -0.2f && sx < 0.2f) sx = 0;
-                if (sy > -0.2f && sy < 0.2f) sy = 0;
+                float dz = (float)(g_set.deadzone >= 5 && g_set.deadzone <= 40 ? g_set.deadzone : 20) * 0.01f;
+                float spd = 0.03f * (float)(g_set.ptrsens >= 50 && g_set.ptrsens <= 200 ? g_set.ptrsens : 100) * 0.01f;
+                if (g_set.invy) sy = -sy;
+                if (sx > -dz && sx < dz) sx = 0;
+                if (sy > -dz && sy < dz) sy = 0;
                 if (sx != 0 || sy != 0) {
                     if (!gp_pointer_on[chan]) { gp_pointer_on[chan] = 1; if (on) { gp_px[chan] = px; gp_py[chan] = py; } }
-                    gp_px[chan] += sx * 0.03f; gp_py[chan] += sy * 0.03f;
+                    gp_px[chan] += sx * spd; gp_py[chan] += sy * spd;
                     if (gp_px[chan] < -1) gp_px[chan] = -1;
                     if (gp_px[chan] > 1) gp_px[chan] = 1;
                     if (gp_py[chan] < -1) gp_py[chan] = -1;
@@ -685,16 +715,22 @@ HLE(WPADProbe) {
     else { if (type) wr32(type, 255); RET((uint32_t)-1); }
 }
 
-/* void WPADControlMotor(s32 chan, u32 command) : pilote la vibration XInput si activée dans les réglages. */
+/* void WPADControlMotor(s32 chan, u32 command) : pilote la vibration si activée dans les réglages. */
 HLE(WPADControlMotor) {
     extern Settings g_set;
     extern volatile int g_paused;
     extern volatile int g_bg_paused;
     uint32_t chan = ARG(0), cmd = ARG(1);
-    if (chan >= 4 || !p_xinput_set) return;
+    if (chan >= 4) return;
     int on = (cmd != 0) && g_set.rumble && !g_paused && !g_bg_paused;
-    XVib v = { (WORD)(on ? 28000 : 0), (WORD)(on ? 42000 : 0) };
+    int rstr = (g_set.rumble_str >= 25 && g_set.rumble_str <= 100) ? g_set.rumble_str : 100;
+#ifdef _WIN32
+    if (!p_xinput_set) return;
+    XVib v = { (WORD)(on ? (28000 * rstr / 100) : 0), (WORD)(on ? (42000 * rstr / 100) : 0) };
     p_xinput_set(chan, &v);
+#else
+    platform_sdl_rumble((int)chan, on, rstr);
+#endif
 }
 
 /* Rappels asynchrones WPAD (utilisés par le menu HOME et ses Paramètres) : exécutés par le planificateur. */

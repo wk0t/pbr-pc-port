@@ -473,6 +473,82 @@ class Tests(unittest.TestCase):
         ip = core.local_lan_ip()
         self.assertEqual(len(ip.split(".")), 4)
 
+    def test_v15_settings_profiles_and_presets(self):
+        path = os.path.join(self.t, "pbr-settings.cfg")
+        prof = os.path.join(self.t, "my-profile.cfg")
+        with mock.patch.object(core, "SETTINGS", path):
+            st = core.load_settings()
+            new_vals = dict(
+                overscan=4, texfilter=2, lodbias=-3, bloom=2, deband=1, colorblind=2,
+                vignette=30, grain=15, monitor=1, clipcursor=1, hud_pos=3, ffspeed=4,
+                bgmute=1, lowlat=1, audiobuf=0, stereowidth=140, limiter=0, ptrsens=150,
+                deadzone=10, rumble_str=75, invy=1, upscale=6, aspect=3,
+            )
+            st.update(new_vals)
+            core.save_settings(st)
+            st2 = core.load_settings()
+            for k, v in new_vals.items():
+                self.assertEqual(st2[k], v, f"mismatch for {k}")
+            core.export_profile(prof, st2)
+            st3 = core.import_profile(prof)
+            for k, v in new_vals.items():
+                self.assertEqual(st3[k], v, f"profile mismatch for {k}")
+        bad = os.path.join(self.t, "empty.cfg")
+        with open(bad, "w", encoding="utf8") as f:
+            f.write("# empty\n")
+        with self.assertRaises(core.PrepareError):
+            core.import_profile(bad)
+        self.assertIn("purist", core.GRAPHICS_PRESETS)
+        for name, pre in core.GRAPHICS_PRESETS.items():
+            for k in pre:
+                self.assertIn(k, core.DEFAULT_SETTINGS, f"preset {name} unknown key {k}")
+
+    def test_v15_hardware_cache_screenshots_and_diagnostics(self):
+        hw = core.detect_hardware()
+        self.assertGreaterEqual(hw["cores"], 1)
+        self.assertTrue(bool(hw["gpu"]))
+        key, reason = core.recommend_preset(hw)
+        self.assertIn(key, core.GRAPHICS_PRESETS)
+        self.assertTrue(len(reason) > 10)
+        self.assertEqual(core.recommend_preset({"gpu": "AMD Radeon 610M Graphics", "ram_gb": 6.0, "cores": 4})[0], "low")
+        self.assertEqual(core.recommend_preset({"gpu": "NVIDIA GeForce RTX 4090", "ram_gb": 32.0, "cores": 16})[0], "ultra")
+
+        bd = os.path.join(self.t, "build", "recomp")
+        os.makedirs(bd, exist_ok=True)
+        with mock.patch.object(core, "BUILD_DIR", bd):
+            self.assertFalse(core.shader_cache_info()["exists"])
+            with open(os.path.join(bd, "shader-cache.bin"), "wb") as f:
+                f.write(b"0" * 4096)
+            info = core.shader_cache_info()
+            self.assertTrue(info["exists"])
+            self.assertEqual(info["size_bytes"], 4096)
+            ok, _ = core.clear_shader_cache()
+            self.assertTrue(ok)
+            self.assertFalse(core.shader_cache_info()["exists"])
+
+        sdir = os.path.join(self.t, "screenshots")
+        os.makedirs(sdir, exist_ok=True)
+        p1 = os.path.join(sdir, "shot1.png")
+        with open(p1, "wb") as f:
+            f.write(b"\x89PNGtest")
+        outside = os.path.join(self.t, "outside.png")
+        with open(outside, "wb") as f:
+            f.write(b"nope")
+        with mock.patch.object(core, "ROOT", self.t):
+            shots = core.list_screenshots()
+            self.assertEqual(len(shots), 1)
+            self.assertEqual(shots[0]["name"], "shot1.png")
+            with self.assertRaises(core.PrepareError):
+                core.delete_screenshot(outside)
+            core.delete_screenshot(p1)
+            self.assertEqual(core.list_screenshots(), [])
+
+        diag = core.run_diagnostics(dict(core.DEFAULT_CONFIG))
+        self.assertGreaterEqual(len(diag), 8)
+        for name, st_code, detail in diag:
+            self.assertIn(st_code, ("ok", "warn", "err"))
+            self.assertTrue(bool(name))
+
 
 if __name__ == "__main__":
     unittest.main()

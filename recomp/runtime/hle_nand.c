@@ -1,7 +1,13 @@
-/* HLE du NAND de la Wii sur un dossier hôte (sauvegardes). Chemins NAND absolus ("/GeniusPbr/...") -> <racine>\... */
+/* HLE du NAND de la Wii sur un dossier hôte (sauvegardes). Chemins NAND absolus ("/GeniusPbr/...") -> <racine>/... */
 #define _CRT_SECURE_NO_WARNINGS
+#ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#define NAND_SEP '\\'
+#else
+#include <dirent.h>
+#define NAND_SEP '/'
+#endif
 #include <stdio.h>
 #include <string.h>
 #include "hle.h"
@@ -12,7 +18,11 @@
 #define NAND_INVALID (-8)
 #define NAND_NOEXISTS (-12)
 
+#ifdef _WIN32
 const char* g_nand_root = "build\\recomp\\nand";
+#else
+const char* g_nand_root = "build/recomp/nand";
+#endif
 static char cwd[256] = "/";
 #define MAXF 64
 static FILE* files[MAXF];
@@ -24,14 +34,14 @@ static void host_path(const char* guest, char* out, size_t cap) {
     if (guest[0] == '/') snprintf(full, sizeof full, "%s", guest);
     else snprintf(full, sizeof full, "%s/%s", cwd, guest);
     snprintf(out, cap, "%s%s", g_nand_root, full);
-    for (char* p = out; *p; p++) if (*p == '/') *p = '\\';
+    for (char* p = out; *p; p++) if (*p == '/' || *p == '\\') *p = NAND_SEP;
     size_t n = strlen(out);
-    while (n > 1 && out[n - 1] == '\\') out[--n] = 0;
+    while (n > 1 && out[n - 1] == NAND_SEP) out[--n] = 0;
 }
 
 static void mkdirs(const char* path) {
     char tmp[512]; snprintf(tmp, sizeof tmp, "%s", path);
-    for (char* p = tmp + 1; *p; p++) if (*p == '\\') { *p = 0; pbr_mkdir(tmp); *p = '\\'; }
+    for (char* p = tmp + 1; *p; p++) if (*p == NAND_SEP) { *p = 0; pbr_mkdir(tmp); *p = NAND_SEP; }
     pbr_mkdir(tmp);
 }
 
@@ -61,7 +71,7 @@ static int nand_create(const char* path, int dir) {
     char hp[512]; host_path(path, hp, sizeof hp);
     int d; if (exists(hp, &d)) return NAND_EXISTS;
     char parent[512]; snprintf(parent, sizeof parent, "%s", hp);
-    char* s = strrchr(parent, '\\'); if (s) *s = 0;
+    char* s = strrchr(parent, NAND_SEP); if (s) *s = 0;
     mkdirs(parent);
     if (dir) { mkdirs(hp); return NAND_OK; }
     FILE* f = pbr_fopen(hp, "wb"); if (!f) return NAND_ACCESS;
@@ -71,7 +81,7 @@ static int nand_create(const char* path, int dir) {
 static void ensure_nwc24_cfg(const char* hp) {
     extern int g_net_port;
     char parent[512]; snprintf(parent, sizeof parent, "%s", hp);
-    char* s = strrchr(parent, '\\'); if (s) *s = 0;
+    char* s = strrchr(parent, NAND_SEP); if (s) *s = 0;
     mkdirs(parent);
     uint8_t buf[0x400]; memset(buf, 0, sizeof buf);
     uint32_t w0 = 0x57634366u, w1 = 8u;   /* "WcCf", version 8 */
@@ -134,11 +144,13 @@ static int nand_seek(uint32_t info, int32_t off, uint32_t whence) {
 }
 static int nand_readdir(const char* path, uint32_t names, uint32_t count_ptr) {
     hle_log("[nand] readdir %s\n", path);
-    char hp[512], pat[520]; host_path(path, hp, sizeof hp);
+    char hp[512]; host_path(path, hp, sizeof hp);
     int d = 0; if (!exists(hp, &d) || !d) return NAND_NOEXISTS;
+    uint32_t max = names ? rd32(count_ptr) : 0xFFFFFFFFu, n = 0;
+#ifdef _WIN32
+    char pat[520];
     snprintf(pat, sizeof pat, "%s\\*", hp);
     WIN32_FIND_DATAA fd; HANDLE h = FindFirstFileA(pat, &fd);
-    uint32_t max = names ? rd32(count_ptr) : 0xFFFFFFFFu, n = 0;
     if (h != INVALID_HANDLE_VALUE) {
         do {
             if (!strcmp(fd.cFileName, ".") || !strcmp(fd.cFileName, "..")) continue;
@@ -147,6 +159,18 @@ static int nand_readdir(const char* path, uint32_t names, uint32_t count_ptr) {
         } while (FindNextFileA(h, &fd));
         FindClose(h);
     }
+#else
+    DIR* dir = opendir(hp);
+    if (dir) {
+        struct dirent* ent;
+        while ((ent = readdir(dir)) != NULL) {
+            if (!strcmp(ent->d_name, ".") || !strcmp(ent->d_name, "..")) continue;
+            if (names && n < max) { memset(PPC_MEM(names + n * 13), 0, 13); size_t l = strlen(ent->d_name); memcpy(PPC_MEM(names + n * 13), ent->d_name, l > 12 ? 12 : l); }
+            n++;
+        }
+        closedir(dir);
+    }
+#endif
     if (names && n > max) n = max;
     wr32(count_ptr, n);
     return NAND_OK;

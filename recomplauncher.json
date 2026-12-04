@@ -45,7 +45,10 @@
         "vsync": "0", "limit60": "1", "fps": "0", "volume": "100", "mute": "0", "reverb": "1", "language": "1", "soundmode": "1",
         "clock": "0", "oscursor": "0", "priority": "0", "bgpause": "0",
         "bright": "100", "contrast": "100", "satur": "100", "gamma": "100", "pixfilter": "0", "aa": "0",
-        "msaa": "0", "fpscap": "60", "framegen": "0", "ssao": "0", "tonemap": "0", "vibrance": "100", "crt": "0", "rumble": "1"
+        "msaa": "0", "fpscap": "60", "framegen": "0", "ssao": "0", "tonemap": "0", "vibrance": "100", "crt": "0", "rumble": "1",
+        "texfilter": "0", "lodbias": "0", "bloom": "0", "deband": "0", "colorblind": "0", "vignette": "0", "grain": "0", "overscan": "0",
+        "lowlat": "0", "bgmute": "0", "audiobuf": "0", "stereowidth": "100", "limiter": "1", "hud_pos": "0", "ffspeed": "2",
+        "clipcursor": "0", "monitor": "0", "ptrsens": "100", "deadzone": "20", "rumble_str": "100", "invy": "0"
       }
     }
   ],
@@ -85,7 +88,8 @@
         { "label": "NVIDIA Image Scaling (NIS)", "set": { "upscale": "2" } },
         { "label": "AMD FidelityFX CAS", "set": { "upscale": "3" } },
         { "label": "Qualcomm Snapdragon GSR v1", "set": { "upscale": "4" } },
-        { "label": "Temporal Super Resolution (TSR)", "set": { "upscale": "5" } }
+        { "label": "Temporal Super Resolution (TSR)", "set": { "upscale": "5" } },
+        { "label": "Lanczos-3 Sharp", "set": { "upscale": "6" } }
       ],
       "defaults": { "upscale": "0" }
     },
@@ -135,6 +139,32 @@
       "defaults": { "aniso": "0" }
     },
     {
+      "id": "texfilter", "label": "Texture filtering", "group": "Graphics",
+      "help": "Override Wii texture filtering with forced linear or crisp nearest-neighbor.",
+      "choices": [
+        { "label": "Game default", "set": { "texfilter": "0" } },
+        { "label": "Force linear", "set": { "texfilter": "1" } },
+        { "label": "Force nearest (pixel)", "set": { "texfilter": "2" } }
+      ],
+      "defaults": { "texfilter": "0" }
+    },
+    {
+      "id": "lodbias", "label": "Texture LOD bias (1/4 mip)", "group": "Graphics",
+      "help": "Negative values make textures sharper (quarter-mip steps, -8 to +8).",
+      "slider": { "key": "lodbias", "min": -8, "max": 8, "step": 1, "format": "%.0f" },
+      "defaults": { "lodbias": "0" }
+    },
+    {
+      "id": "bloom", "label": "Bloom glow", "group": "Graphics",
+      "help": "3-pass Gaussian bloom on bright attack effects and stadium lights.",
+      "choices": [
+        { "label": "Off", "set": { "bloom": "0" } },
+        { "label": "Subtle", "set": { "bloom": "1" } },
+        { "label": "Medium", "set": { "bloom": "2" } }
+      ],
+      "defaults": { "bloom": "0" }
+    },
+    {
       "id": "fpscap", "label": "Target frame rate", "group": "Display",
       "help": "Display frame rate when Optical Flow Frame Generation is enabled (keeps Wii battle logic at authentic 60 Hz).",
       "choices": [
@@ -170,13 +200,21 @@
     },
     {
       "id": "aspect", "label": "Picture shape", "group": "Display",
-      "help": "Keep the shape with black bars, stretch it to the window, or use exact pixel multiples.",
+      "help": "Keep the shape with black bars, stretch it, use exact pixel multiples, crop to 21:9, or force 4:3.",
       "choices": [
         { "label": "Keep (black bars)", "set": { "aspect": "0" } },
         { "label": "Stretch", "set": { "aspect": "1" } },
-        { "label": "Integer pixels", "set": { "aspect": "2" } }
+        { "label": "Integer pixels", "set": { "aspect": "2" } },
+        { "label": "Ultrawide 21:9", "set": { "aspect": "3" } },
+        { "label": "Force 4:3", "set": { "aspect": "4" } }
       ],
       "defaults": { "aspect": "0" }
+    },
+    {
+      "id": "overscan", "label": "Overscan crop (%)", "group": "Display",
+      "help": "Trim up to 8% around Wii broadcast edges.",
+      "slider": { "key": "overscan", "min": 0, "max": 8, "step": 1, "format": "%.0f" },
+      "defaults": { "overscan": "0" }
     },
     {
       "id": "fullscreen", "label": "Fullscreen", "group": "Display",
@@ -197,14 +235,33 @@
       "defaults": { "vsync": "0" }
     },
     {
+      "id": "lowlat", "label": "Low-latency GPU sync", "group": "Display",
+      "help": "Synchronize CPU/GPU per frame for minimum input latency (0 queued frames).",
+      "choices": [
+        { "label": "Standard (1 frame)", "set": { "lowlat": "0" } },
+        { "label": "Low latency (0 frames)", "set": { "lowlat": "1" } }
+      ],
+      "defaults": { "lowlat": "0" }
+    },
+    {
       "id": "fps", "label": "Performance HUD", "group": "Display",
       "help": "F3 cycles HUD modes in game.",
       "choices": [
         { "label": "Hidden", "set": { "fps": "0" } },
         { "label": "Compact FPS", "set": { "fps": "1" } },
-        { "label": "Full Telemetry", "set": { "fps": "2" } }
+        { "label": "Full Telemetry + 60-frame graph", "set": { "fps": "2" } }
       ],
       "defaults": { "fps": "0" }
+    },
+    {
+      "id": "hud_pos", "label": "HUD corner", "group": "Display",
+      "choices": [
+        { "label": "Top-left", "set": { "hud_pos": "0" } },
+        { "label": "Top-right", "set": { "hud_pos": "1" } },
+        { "label": "Bottom-left", "set": { "hud_pos": "2" } },
+        { "label": "Bottom-right", "set": { "hud_pos": "3" } }
+      ],
+      "defaults": { "hud_pos": "0" }
     },
     {
       "id": "bright", "label": "Brightness", "group": "Picture",
@@ -251,6 +308,36 @@
       "defaults": { "crt": "0" }
     },
     {
+      "id": "deband", "label": "Color debanding", "group": "Picture",
+      "help": "Removes subtle 8-bit gradient banding in skyboxes and attack flashes.",
+      "choices": [
+        { "label": "Off", "set": { "deband": "0" } },
+        { "label": "On", "set": { "deband": "1" } }
+      ],
+      "defaults": { "deband": "0" }
+    },
+    {
+      "id": "colorblind", "label": "Colorblind accessibility", "group": "Picture",
+      "help": "LMS daltonization matrix for color-vision deficiency.",
+      "choices": [
+        { "label": "Off", "set": { "colorblind": "0" } },
+        { "label": "Protanopia", "set": { "colorblind": "1" } },
+        { "label": "Deuteranopia", "set": { "colorblind": "2" } },
+        { "label": "Tritanopia", "set": { "colorblind": "3" } }
+      ],
+      "defaults": { "colorblind": "0" }
+    },
+    {
+      "id": "vignette", "label": "Vignette (%)", "group": "Picture",
+      "slider": { "key": "vignette", "min": 0, "max": 100, "step": 5, "format": "%.0f" },
+      "defaults": { "vignette": "0" }
+    },
+    {
+      "id": "grain", "label": "Film grain (%)", "group": "Picture",
+      "slider": { "key": "grain", "min": 0, "max": 100, "step": 5, "format": "%.0f" },
+      "defaults": { "grain": "0" }
+    },
+    {
       "id": "pixfilter", "label": "Scaling filter", "group": "Picture",
       "help": "Sharp shows the internal pixels without smoothing; best with integer pixels.",
       "choices": [
@@ -265,8 +352,17 @@
       "defaults": { "volume": "100" }
     },
     {
+      "id": "bgmute", "label": "Mute in background", "group": "Sound",
+      "help": "Silences game audio when the window loses focus.",
+      "choices": [
+        { "label": "Off", "set": { "bgmute": "0" } },
+        { "label": "On", "set": { "bgmute": "1" } }
+      ],
+      "defaults": { "bgmute": "0" }
+    },
+    {
       "id": "reverb", "label": "Reverb", "group": "Sound",
-      "help": "The game's own reverb effect.",
+      "help": "The game's own reverb effect (native float C implementation).",
       "choices": [
         { "label": "On (original)", "set": { "reverb": "1" } },
         { "label": "Off", "set": { "reverb": "0" } }
@@ -274,13 +370,84 @@
       "defaults": { "reverb": "1" }
     },
     {
-      "id": "rumble", "label": "Controller vibration", "group": "Sound",
-      "help": "Maps Wii Remote rumble (WPADControlMotor) to XInput controller vibration.",
+      "id": "audiobuf", "label": "Audio latency buffer", "group": "Sound",
+      "choices": [
+        { "label": "Standard (90 ms)", "set": { "audiobuf": "0" } },
+        { "label": "Low latency (45 ms)", "set": { "audiobuf": "1" } },
+        { "label": "Safe (140 ms)", "set": { "audiobuf": "2" } }
+      ],
+      "defaults": { "audiobuf": "0" }
+    },
+    {
+      "id": "stereowidth", "label": "Stereo width (%)", "group": "Sound",
+      "help": "0 = mono, 100 = original stereo, 150-200 = widened soundstage.",
+      "slider": { "key": "stereowidth", "min": 0, "max": 200, "step": 10, "format": "%.0f" },
+      "defaults": { "stereowidth": "100" }
+    },
+    {
+      "id": "limiter", "label": "Soft peak limiter", "group": "Sound",
+      "help": "Prevents digital clipping on loud battle attacks.",
+      "choices": [
+        { "label": "On", "set": { "limiter": "1" } },
+        { "label": "Off", "set": { "limiter": "0" } }
+      ],
+      "defaults": { "limiter": "1" }
+    },
+    {
+      "id": "rumble", "label": "Controller vibration", "group": "Controls",
+      "help": "Maps Wii Remote rumble (WPADControlMotor) to XInput/SDL controller vibration.",
       "choices": [
         { "label": "On", "set": { "rumble": "1" } },
         { "label": "Off", "set": { "rumble": "0" } }
       ],
       "defaults": { "rumble": "1" }
+    },
+    {
+      "id": "rumble_str", "label": "Vibration strength", "group": "Controls",
+      "choices": [
+        { "label": "25%", "set": { "rumble_str": "25" } },
+        { "label": "50%", "set": { "rumble_str": "50" } },
+        { "label": "75%", "set": { "rumble_str": "75" } },
+        { "label": "100%", "set": { "rumble_str": "100" } }
+      ],
+      "defaults": { "rumble_str": "100" }
+    },
+    {
+      "id": "ptrsens", "label": "Right-stick pointer sensitivity (%)", "group": "Controls",
+      "slider": { "key": "ptrsens", "min": 50, "max": 200, "step": 5, "format": "%.0f" },
+      "defaults": { "ptrsens": "100" }
+    },
+    {
+      "id": "deadzone", "label": "Analog stick deadzone (%)", "group": "Controls",
+      "slider": { "key": "deadzone", "min": 5, "max": 40, "step": 5, "format": "%.0f" },
+      "defaults": { "deadzone": "20" }
+    },
+    {
+      "id": "invy", "label": "Invert pointer Y axis", "group": "Controls",
+      "choices": [
+        { "label": "Off", "set": { "invy": "0" } },
+        { "label": "On", "set": { "invy": "1" } }
+      ],
+      "defaults": { "invy": "0" }
+    },
+    {
+      "id": "clipcursor", "label": "Confine cursor in fullscreen", "group": "Controls",
+      "help": "Prevents the mouse pointer from escaping onto secondary monitors in fullscreen.",
+      "choices": [
+        { "label": "Off", "set": { "clipcursor": "0" } },
+        { "label": "On", "set": { "clipcursor": "1" } }
+      ],
+      "defaults": { "clipcursor": "0" }
+    },
+    {
+      "id": "ffspeed", "label": "Fast-Forward speed (F2)", "group": "Controls",
+      "choices": [
+        { "label": "2x", "set": { "ffspeed": "2" } },
+        { "label": "3x", "set": { "ffspeed": "3" } },
+        { "label": "4x", "set": { "ffspeed": "4" } },
+        { "label": "Unlimited", "set": { "ffspeed": "0" } }
+      ],
+      "defaults": { "ffspeed": "2" }
     },
     {
       "id": "language", "label": "Console language", "group": "Wii console",
@@ -345,7 +512,7 @@
     "graphics": "opengl",
     "lines": 480,
     "allowed": false,
-    "reason": "The game is started by PBR-Launcher.exe and draws with OpenGL; it has its own FSR, NIS, CAS, SGSR, TSR, SSAO, SMAA and picture settings."
+    "reason": "The game is started by PBR-Launcher.exe and draws with OpenGL; it has its own FSR, NIS, CAS, SGSR, TSR, Lanczos-3, SSAO, Bloom, SMAA, Debanding, Colorblind and picture settings."
   },
   "saves": ["{install}/build/recomp/nand", "{install}/pbr-settings.cfg"],
   "folders": {

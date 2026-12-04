@@ -64,6 +64,19 @@ static void fatal_msg(const wchar_t* msg) {
 
 int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmdLine, int nCmdShow) {
     (void)hInst; (void)hPrev; (void)lpCmdLine; (void)nCmdShow;
+    /* DPI Per-Monitor v2 (Windows 10/11) charge dynamiquement pour une interface nette sans import supplementaire. */
+    {
+        HMODULE u32 = GetModuleHandleW(L"user32.dll");
+        if (u32) {
+            typedef BOOL (WINAPI *fn_SetDpiCtx)(HANDLE);
+            typedef BOOL (WINAPI *fn_SetDpiAware)(void);
+            fn_SetDpiCtx pCtx = (fn_SetDpiCtx)(void*)GetProcAddress(u32, "SetProcessDpiAwarenessContext");
+            if (!pCtx || !pCtx((HANDLE)(intptr_t)-4)) {
+                fn_SetDpiAware pAw = (fn_SetDpiAware)(void*)GetProcAddress(u32, "SetProcessDPIAware");
+                if (pAw) pAw();
+            }
+        }
+    }
     wchar_t wexe[1024], wroot[1024], wrt[1024], wv[1024], wdll[1024], wscript[1024];
     DWORD len = GetModuleFileNameW(NULL, wexe, (DWORD)(sizeof wexe / sizeof wexe[0]));
     if (!len || len >= sizeof wexe / sizeof wexe[0]) {

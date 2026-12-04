@@ -4,10 +4,21 @@
  *   2. Archives ZIP / .otr / .o2r dans mods/ et mods/textures/ (méthodes Store 0 et Deflate 8, décodage PNG en mémoire par WIC),
  *      compatibles avec RecompLauncher ("mods": { "loader": "otr" }).
  * Vidage pour créer un pack : PBR_TEXDUMP_PNG=dossier. Export aussi mods_save_png() pour les captures F12. */
-#define COBJMACROS
 #define _CRT_SECURE_NO_WARNINGS
+#ifdef _WIN32
+#define COBJMACROS
 #include <windows.h>
 #include <wincodec.h>
+#define MODS_SEP "\\"
+#else
+#include <dirent.h>
+#include <strings.h>
+#include <sys/stat.h>
+#define _strnicmp strncasecmp
+#define _stricmp strcasecmp
+#define _strdup strdup
+#define MODS_SEP "/"
+#endif
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -131,7 +142,8 @@ static int inflate_raw(const uint8_t* src, size_t slen, uint8_t* dst, size_t dle
     return out == dlen;
 }
 
-/* ---- WIC ---- */
+/* ---- WIC (Windows) / PNG C pur (Linux, macOS, Android) ---- */
+#ifdef _WIN32
 static IWICImagingFactory* wic;
 static int wic_init(void) {
     if (wic) return 1;
@@ -199,6 +211,130 @@ int mods_save_png(const char* path, const uint8_t* rgba, int w, int h) {
     if (st) IWICStream_Release(st);
     return ok;
 }
+#else /* Decodeur & encodeur PNG autonomes en C pur pour Linux / macOS / Android (reutilise inflate_raw) */
+static uint32_t rd32be(const uint8_t* p) { return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3]; }
+static void wr32be(uint8_t* p, uint32_t v) { p[0] = (uint8_t)(v >> 24); p[1] = (uint8_t)(v >> 16); p[2] = (uint8_t)(v >> 8); p[3] = (uint8_t)v; }
+static uint8_t paeth_pred(uint8_t a, uint8_t b, uint8_t c) {
+    int p = (int)a + (int)b - (int)c;
+    int pa = p > (int)a ? p - (int)a : (int)a - p;
+    int pb = p > (int)b ? p - (int)b : (int)b - p;
+    int pc = p > (int)c ? p - (int)c : (int)c - p;
+    return (pa <= pb && pa <= pc) ? a : (pb <= pc ? b : c);
+}
+static uint8_t* png_load_mem(const uint8_t* bytes, size_t len, int* ow, int* oh) {
+    if (!bytes || len < 33 || memcmp(bytes, "\x89PNG\r\n\x1a\n", 8) != 0) return NULL;
+    uint32_t w = 0, h = 0; int depth = 0, ctype = 0, interlace = 0;
+    uint8_t plte[768]; int plte_n = 0;
+    uint8_t trns[256]; memset(trns, 255, sizeof trns);
+    uint8_t* idat = NULL; size_t idat_len = 0, idat_cap = 0;
+    size_t pos = 8;
+    while (pos + 12 <= len) {
+        uint32_t clen = rd32be(bytes + pos);
+        const uint8_t* tag = bytes + pos + 4;
+        const uint8_t* dat = bytes + pos + 8;
+        if (pos + 12 + clen > len) break;
+        if (!memcmp(tag, "IHDR", 4) && clen >= 13) {
+            w = rd32be(dat); h = rd32be(dat + 4); depth = dat[8]; ctype = dat[9]; interlace = dat[12];
+        } else if (!memcmp(tag, "PLTE", 4)) {
+            plte_n = (int)(clen > 768 ? 768 : clen); memcpy(plte, dat, (size_t)plte_n);
+        } else if (!memcmp(tag, "tRNS", 4)) {
+            size_t tn = clen > 256 ? 256 : clen; memcpy(trns, dat, tn);
+        } else if (!memcmp(tag, "IDAT", 4)) {
+            if (idat_len + clen > idat_cap) { idat_cap = (idat_len + clen) * 2 + 4096; idat = (uint8_t*)realloc(idat, idat_cap); }
+            if (!idat) return NULL;
+            memcpy(idat + idat_len, dat, clen); idat_len += clen;
+        } else if (!memcmp(tag, "IEND", 4)) break;
+        pos += 12u + clen;
+    }
+    if (!w || !h || w > 8192 || h > 8192 || depth != 8 || interlace != 0 || !idat || idat_len < 6) { free(idat); return NULL; }
+    int bpp = (ctype == 6) ? 4 : (ctype == 2) ? 3 : (ctype == 4) ? 2 : (ctype == 0 || ctype == 3) ? 1 : 0;
+    if (!bpp) { free(idat); return NULL; }
+    size_t stride = (size_t)w * (size_t)bpp, raw_sz = (stride + 1u) * (size_t)h;
+    uint8_t* raw = (uint8_t*)malloc(raw_sz);
+    if (!raw || !inflate_raw(idat + 2, idat_len - 6, raw, raw_sz)) { free(raw); free(idat); return NULL; }
+    free(idat);
+    uint8_t* prev = (uint8_t*)calloc(stride, 1);
+    uint8_t* px = (uint8_t*)malloc((size_t)w * (size_t)h * 4);
+    if (!prev || !px) { free(prev); free(px); free(raw); return NULL; }
+    for (uint32_t y = 0; y < h; y++) {
+        uint8_t flt = raw[(size_t)y * (stride + 1u)];
+        uint8_t* row = raw + (size_t)y * (stride + 1u) + 1u;
+        for (size_t i = 0; i < stride; i++) {
+            uint8_t a = i >= (size_t)bpp ? row[i - (size_t)bpp] : 0;
+            uint8_t b = prev[i];
+            uint8_t c = i >= (size_t)bpp ? prev[i - (size_t)bpp] : 0;
+            if (flt == 1) row[i] = (uint8_t)(row[i] + a);
+            else if (flt == 2) row[i] = (uint8_t)(row[i] + b);
+            else if (flt == 3) row[i] = (uint8_t)(row[i] + (((int)a + (int)b) >> 1));
+            else if (flt == 4) row[i] = (uint8_t)(row[i] + paeth_pred(a, b, c));
+        }
+        memcpy(prev, row, stride);
+        uint8_t* d = px + (size_t)y * (size_t)w * 4u;
+        for (uint32_t x = 0; x < w; x++) {
+            if (ctype == 6) { memcpy(d + x * 4, row + x * 4, 4); }
+            else if (ctype == 2) { d[x*4]=row[x*3]; d[x*4+1]=row[x*3+1]; d[x*4+2]=row[x*3+2]; d[x*4+3]=255; }
+            else if (ctype == 4) { d[x*4]=d[x*4+1]=d[x*4+2]=row[x*2]; d[x*4+3]=row[x*2+1]; }
+            else if (ctype == 0) { d[x*4]=d[x*4+1]=d[x*4+2]=row[x]; d[x*4+3]=255; }
+            else { int idx = row[x]; if (idx * 3 + 2 < plte_n) { d[x*4]=plte[idx*3]; d[x*4+1]=plte[idx*3+1]; d[x*4+2]=plte[idx*3+2]; } else d[x*4]=d[x*4+1]=d[x*4+2]=0; d[x*4+3]=trns[idx]; }
+        }
+    }
+    free(prev); free(raw);
+    *ow = (int)w; *oh = (int)h;
+    return px;
+}
+static uint8_t* png_load(const char* path, int* w, int* h) {
+    FILE* f = pbr_fopen(path, "rb"); if (!f) return NULL;
+    fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
+    if (n <= 0 || n > (64 << 20)) { fclose(f); return NULL; }
+    uint8_t* buf = (uint8_t*)malloc((size_t)n);
+    if (!buf || (long)fread(buf, 1, (size_t)n, f) != n) { free(buf); fclose(f); return NULL; }
+    fclose(f);
+    uint8_t* px = png_load_mem(buf, (size_t)n, w, h);
+    free(buf);
+    return px;
+}
+static void png_write_chunk(FILE* f, const char tag[4], const uint8_t* data, uint32_t len) {
+    uint8_t hd[8], cr[4]; wr32be(hd, len); memcpy(hd + 4, tag, 4);
+    fwrite(hd, 1, 8, f); if (len) fwrite(data, 1, len, f);
+    uint32_t c = 0xFFFFFFFFu;
+    for (int i = 0; i < 4; i++) { c ^= (uint8_t)tag[i]; for (int b = 0; b < 8; b++) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u))); }
+    for (uint32_t i = 0; i < len; i++) { c ^= data[i]; for (int b = 0; b < 8; b++) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u))); }
+    wr32be(cr, c ^ 0xFFFFFFFFu); fwrite(cr, 1, 4, f);
+}
+int mods_save_png(const char* path, const uint8_t* rgba, int w, int h) {
+    FILE* f = pbr_fopen(path, "wb"); if (!f) return 0;
+    fwrite("\x89PNG\r\n\x1a\n", 1, 8, f);
+    uint8_t ihdr[13]; wr32be(ihdr, (uint32_t)w); wr32be(ihdr + 4, (uint32_t)h);
+    ihdr[8] = 8; ihdr[9] = 6; ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0;
+    png_write_chunk(f, "IHDR", ihdr, 13);
+    size_t row_sz = (size_t)w * 4u + 1u, raw_sz = row_sz * (size_t)h;
+    size_t nblk = (raw_sz + 65534u) / 65535u;
+    size_t zcap = 2u + raw_sz + nblk * 5u + 4u;
+    uint8_t* raw = (uint8_t*)malloc(raw_sz);
+    uint8_t* zbuf = (uint8_t*)malloc(zcap);
+    if (!raw || !zbuf) { free(raw); free(zbuf); fclose(f); return 0; }
+    uint32_t s1 = 1, s2 = 0;
+    for (int y = 0; y < h; y++) {
+        uint8_t* dst = raw + (size_t)y * row_sz;
+        dst[0] = 0; memcpy(dst + 1, rgba + (size_t)y * (size_t)w * 4u, (size_t)w * 4u);
+        for (size_t i = 0; i < row_sz; i++) { s1 = (s1 + dst[i]) % 65521u; s2 = (s2 + s1) % 65521u; }
+    }
+    size_t zp = 0; zbuf[zp++] = 0x78; zbuf[zp++] = 0x01;
+    for (size_t off = 0; off < raw_sz;) {
+        size_t chunk = raw_sz - off; if (chunk > 65535u) chunk = 65535u;
+        zbuf[zp++] = (off + chunk >= raw_sz) ? 1 : 0;
+        uint16_t cl = (uint16_t)chunk, ncl = (uint16_t)~cl;
+        zbuf[zp++] = (uint8_t)cl; zbuf[zp++] = (uint8_t)(cl >> 8);
+        zbuf[zp++] = (uint8_t)ncl; zbuf[zp++] = (uint8_t)(ncl >> 8);
+        memcpy(zbuf + zp, raw + off, chunk); zp += chunk; off += chunk;
+    }
+    wr32be(zbuf + zp, (s2 << 16) | s1); zp += 4;
+    png_write_chunk(f, "IDAT", zbuf, (uint32_t)zp);
+    png_write_chunk(f, "IEND", NULL, 0);
+    free(raw); free(zbuf); fclose(f);
+    return 1;
+}
+#endif
 
 /* ---- Index des remplacements (fichiers PNG + entrées ZIP / .otr / .o2r) ---- */
 typedef struct {
@@ -319,17 +455,18 @@ static uint8_t* png_load_from_zip(const ModTex* m, int* w, int* h) {
 static void add_file(const char* dir, const char* name) {
     if (ends_ci(name, ".disabled")) return;
     if (ends_ci(name, ".zip") || ends_ci(name, ".otr") || ends_ci(name, ".o2r")) {
-        char full[1024]; snprintf(full, sizeof full, "%s\\%s", dir, name);
+        char full[1024]; snprintf(full, sizeof full, "%s" MODS_SEP "%s", dir, name);
         scan_zip(full);
         return;
     }
     ModTex m;
     if (!parse_tex_name(name, &m)) return;
-    size_t n = strlen(dir) + strlen(name) + 2; m.path = (char*)malloc(n); snprintf(m.path, n, "%s\\%s", dir, name);
+    size_t n = strlen(dir) + strlen(name) + 2; m.path = (char*)malloc(n); snprintf(m.path, n, "%s" MODS_SEP "%s", dir, name);
     push_mod(&m);
 }
 
 static void scan(const char* dir, int depth) {
+#ifdef _WIN32
     char pat[1024]; snprintf(pat, sizeof pat, "%s\\*", dir);
     wchar_t wpat[1024];
     int wn = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, pat, -1, wpat, 1024);
@@ -348,6 +485,23 @@ static void scan(const char* dir, int depth) {
         }
     } while (FindNextFileW(hf, &fd));
     FindClose(hf);
+#else
+    DIR* d = opendir(dir);
+    if (!d) return;
+    struct dirent* ent;
+    while ((ent = readdir(d)) != NULL) {
+        if (ent->d_name[0] == '.') continue;
+        if (ends_ci(ent->d_name, ".disabled")) continue;
+        char sub[1024]; snprintf(sub, sizeof sub, "%s/%s", dir, ent->d_name);
+        struct stat st;
+        if (stat(sub, &st) == 0 && S_ISDIR(st.st_mode)) {
+            if (depth < 8) scan(sub, depth + 1);
+        } else {
+            add_file(dir, ent->d_name);
+        }
+    }
+    closedir(d);
+#endif
 }
 
 static void mods_init(void) {

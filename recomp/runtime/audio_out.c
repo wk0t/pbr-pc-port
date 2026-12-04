@@ -1,6 +1,7 @@
 /* Sortie audio : file d'échantillons stéréo 16 bits à 32 kHz (production : trames AX de 96 échantillons) lue par un thread hôte qui
  * rééchantillonne vers 48 kHz (interpolation linéaire) et alimente waveOut (WinMM) par blocs de 20 ms.
  * --mute (ou --hidden) désactive la sortie : les essais scriptés tournent plus vite que le temps réel. */
+#ifdef _WIN32
 #define _CRT_SECURE_NO_WARNINGS
 #include <windows.h>
 #include <mmsystem.h>
@@ -9,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "hle.h"
+#include "menu.h"
 
 #define RING_FRAMES 32768u            /* puissance de 2 : ~1 s à 32 kHz */
 #define OUT_RATE 48000
@@ -28,20 +30,44 @@ static volatile int running;
 static volatile LONG st_underruns, st_dropped;   /* statistiques de diagnostic */
 
 #define MAX_FILL 9600u                /* 240 ms : au-delà, les trames entrantes sont abandonnées (le jeu est en avance sur l'horloge audio) */
-#define PRIME_FILL 3840u              /* 90 ms accumulées avant de démarrer la lecture */
-#define RESUME_FILL 2560u             /* 80 ms après une sous-alimentation */
+
+static inline int16_t soft_limit(float s) {
+    if (g_set.limiter) {
+        if (s > 28000.0f) s = 28000.0f + 4767.0f * (s - 28000.0f) / (4767.0f + (s - 28000.0f));
+        else if (s < -28000.0f) s = -28000.0f + 4767.0f * (s + 28000.0f) / (4767.0f - (s + 28000.0f));
+    }
+    if (s > 32767.0f) s = 32767.0f;
+    else if (s < -32768.0f) s = -32768.0f;
+    return (int16_t)s;
+}
 
 void audio_out_push(const int16_t* stereo, int frames) {
     if (g_audio_mute) return;
-    extern volatile int g_paused;
-    extern volatile int g_bg_paused;
-    int vol = (g_audio_silent || g_paused || g_bg_paused) ? 0 : g_audio_volume;   /* la file continue de se remplir en silence : pas de coupure ni de rattrapage */
+    int vol = (g_audio_silent || g_paused || g_bg_paused || g_bg_muted) ? 0 : g_audio_volume;   /* la file continue de se remplir en silence */
     LONG w = ring_w, r = ring_r;
     if ((uint32_t)(w - r) + (uint32_t)frames > MAX_FILL) { InterlockedIncrement(&st_dropped); return; }
+    int sw = g_set.stereowidth;
+    int do_sw = (sw != 100 && vol > 0);
+    float sw_k = (float)sw * 0.01f;
+    float vol_k = (float)vol * 0.01f;
     for (int i = 0; i < frames; i++) {
         uint32_t k = ((uint32_t)w + (uint32_t)i) & (RING_FRAMES - 1);
-        if (vol >= 100) { ring[2 * k] = stereo[2 * i]; ring[2 * k + 1] = stereo[2 * i + 1]; }
-        else { ring[2 * k] = (int16_t)(stereo[2 * i] * vol / 100); ring[2 * k + 1] = (int16_t)(stereo[2 * i + 1] * vol / 100); }
+        if (vol == 0) { ring[2 * k] = 0; ring[2 * k + 1] = 0; continue; }
+        float l = (float)stereo[2 * i] * vol_k;
+        float rr = (float)stereo[2 * i + 1] * vol_k;
+        if (do_sw) {
+            float mid = 0.5f * (l + rr);
+            float side = 0.5f * (l - rr) * sw_k;
+            l = mid + side;
+            rr = mid - side;
+        }
+        if (do_sw || g_set.limiter) {
+            ring[2 * k] = soft_limit(l);
+            ring[2 * k + 1] = soft_limit(rr);
+        } else {
+            ring[2 * k] = (int16_t)l;
+            ring[2 * k + 1] = (int16_t)rr;
+        }
     }
     MemoryBarrier();
     ring_w = w + frames;
@@ -52,13 +78,15 @@ static void fill_block(int16_t* out) {
     static double phase;              /* position fractionnaire entre deux trames sources */
     static int primed, resume;
     static double hold_l, hold_r;     /* dernier échantillon émis : en cas de sous-alimentation, il décroît au lieu d'une coupure sèche (pas de claquement) */
-    /* Vitesse de lecture adaptative (+-3 %) autour d'un niveau cible de 120 ms : absorbe l'écart entre l'horloge du jeu et celle de la
-     * carte son sans coupure (le jeu produit par rafales quand une image dure longtemps). */
-    double err = ((double)(uint32_t)(ring_w - ring_r) - 3840.0) / 3840.0;
+    /* Latence cible configurable (g_set.audiobuf : 0=90 ms, 1=45 ms faible latence, 2=140 ms sûr). */
+    uint32_t prime_fill = g_set.audiobuf == 1 ? 1440u : g_set.audiobuf == 2 ? 4480u : 2880u;
+    uint32_t resume_fill = g_set.audiobuf == 1 ? 1120u : g_set.audiobuf == 2 ? 3520u : 2240u;
+    double target = (double)prime_fill;
+    double err = ((double)(uint32_t)(ring_w - ring_r) - target) / target;
     if (err > 1.0) err = 1.0; else if (err < -1.0) err = -1.0;
     const double step = 32000.0 / OUT_RATE * (1.0 + 0.03 * err);
     if (!primed) {
-        if ((uint32_t)(ring_w - ring_r) < (resume ? RESUME_FILL : PRIME_FILL)) {
+        if ((uint32_t)(ring_w - ring_r) < (resume ? resume_fill : prime_fill)) {
             for (int i = 0; i < BLOCK_FRAMES; i++) { hold_l *= 0.995; hold_r *= 0.995; out[2 * i] = (int16_t)hold_l; out[2 * i + 1] = (int16_t)hold_r; }
             return;
         }
@@ -126,3 +154,4 @@ int audio_out_init(void) {
     hle_log("[audio] sortie waveOut 48 kHz stereo\n");
     return 0;
 }
+#endif /* _WIN32 */

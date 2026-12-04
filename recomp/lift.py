@@ -336,11 +336,23 @@ class Lifter:
         elif m == "srawi":
             setr(a, f"ppc_sraw(c, R({s}), {f['sh']})")
         elif m == "rlwinm":
-            mask = hx(self._mask(f["mb"], f["me"]))
-            setr(a, f"ppc_rotl(R({s}), {f['sh']}) & {mask}")
+            sh, mb, me = f["sh"], f["mb"], f["me"]
+            mk = self._mask(mb, me)
+            if sh == 0:
+                expr = f"R({s})" if mk == M32 else f"R({s}) & {hx(mk)}"
+            elif mb <= me and me <= 31 - sh:
+                expr = f"R({s}) << {sh}" if (mb == 0 and me == 31 - sh) else f"(R({s}) << {sh}) & {hx(mk)}"
+            elif mb <= me and mb >= 32 - sh:
+                rsh = 32 - sh
+                expr = f"R({s}) >> {rsh}" if (mb == rsh and me == 31) else f"(R({s}) >> {rsh}) & {hx(mk)}"
+            else:
+                expr = f"ppc_rotl(R({s}), {sh}) & {hx(mk)}"
+            setr(a, expr)
         elif m == "rlwimi":
+            sh = f["sh"]
             mk = self._mask(f["mb"], f["me"])
-            setr(a, f"(ppc_rotl(R({s}), {f['sh']}) & {hx(mk)}) | (R({a}) & {hx(~mk)})")
+            rot = f"R({s})" if sh == 0 else f"ppc_rotl(R({s}), {sh})"
+            setr(a, f"({rot} & {hx(mk)}) | (R({a}) & {hx(~mk)})")
         elif m == "rlwnm":
             setr(a, f"ppc_rotl(R({s}), R({b})) & {hx(self._mask(f['mb'], f['me']))}")
         # --- comparaisons ---------------------------------------------
@@ -427,7 +439,8 @@ class Lifter:
                 dd -= 0x1000
             wbit, ii = (w >> 15) & 1, (w >> 12) & 7
             ea = f"R({a}) + {hx(dd)}" if (a or up) else hx(dd)
-            fn = "ppc_psq_l" if m.startswith("psq_l") else "ppc_psq_st"
+            sfx = "_ram" if a in (1, 2, 13) else ""
+            fn = ("ppc_psq_l" if m.startswith("psq_l") else "ppc_psq_st") + sfx
             reg = d
             L.append(f"{{ uint32_t ea = {ea}; {fn}(c, {reg}, ea, {wbit}, {ii});" + (f" R({a}) = ea;" if up else "") + " }")
         elif m in ("psq_lx", "psq_lux", "psq_stx", "psq_stux"):

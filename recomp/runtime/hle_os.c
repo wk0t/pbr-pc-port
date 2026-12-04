@@ -1,9 +1,15 @@
-/* Planificateur coopératif sur fibres Windows + remplacement des fonctions OS du SDK Wii
- * (threads, files de messages, mutex, sémaphores, alarmes). */
-#define WIN32_LEAN_AND_MEAN
+/* Planificateur coopératif sur fibres (Windows Fibers natif, ou fibres ASM portables sur Linux/macOS/Android)
+ * et remplacement des fonctions OS du SDK Wii (threads, files de messages, mutex, sémaphores, alarmes). */
 #define _CRT_SECURE_NO_WARNINGS
-#include <windows.h>
+#include "pal.h"
+#ifdef _WIN32
 #include <mmsystem.h>
+typedef LPVOID os_fiber_t;
+#else
+#include <pthread.h>
+#include <time.h>
+typedef pbr_fiber_t* os_fiber_t;
+#endif
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,7 +23,7 @@ enum { TS_FREE = 0, TS_READY = 1, TS_RUN = 2, TS_WAIT = 4, TS_DEAD = 8 };
 struct hthread {
     uint32_t addr;
     ppc_ctx ctx;
-    LPVOID fiber;
+    os_fiber_t fiber;
     int state, prio, suspend, detached;
     uint32_t wait_key, entry, param, retval;
     uint64_t seq;
@@ -30,7 +36,7 @@ static int thr_hi;   /* 1 + plus grand indice de thread alloué : borne des parc
 static event_t events[MAX_EVENTS];
 static int ev_hi;    /* 1 + plus grand indice d'événement utilisé */
 static hthread* cur;
-static LPVOID host_fiber;
+static os_fiber_t host_fiber;
 static uint64_t seq_counter = 100;
 static int sched_lock;
 int sched_quit_flag;
@@ -38,28 +44,39 @@ static ppc_ctx irq_pool[4];
 static int irq_depth;
 const char* g_files_root = "";
 
-/* Journal : tampons de 64 Ko vidés au plus une fois par seconde, à la sortie et sur exception non gérée. L'ancienne écriture non
- * tamponnée (stderr) + fflush à chaque ligne coûtait ~5 % du fil CPU en combat (profil --hostprof : WriteFile et mise en forme),
- * davantage dans un dossier synchronisé (OneDrive, Proton Drive). Perte possible : la dernière seconde si le processus est tué. */
-unsigned long long g_sched_idle_tsc;   /* cycles rdtsc : fil CPU sans thread prêt (journal [perf]) */
+/* Journal : tampons de 64 Ko vidés au plus une fois par seconde, à la sortie et sur exception non gérée. */
+unsigned long long g_sched_idle_tsc;
 static FILE* logf_;
-static ULONGLONG log_last;
+static uint64_t log_last;
 void hle_log_flush(void) { fflush(stderr); if (logf_) fflush(logf_); }
+#ifdef _WIN32
 static LONG WINAPI log_crash_filter(EXCEPTION_POINTERS* e) { (void)e; hle_log_flush(); return EXCEPTION_CONTINUE_SEARCH; }
+#endif
 static void log_atexit(void) { hle_log_flush(); }
+static uint64_t log_now_ms(void) {
+#ifdef _WIN32
+    return (uint64_t)GetTickCount64();
+#else
+    struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)ts.tv_nsec / 1000000ULL;
+#endif
+}
 void hle_log(const char* fmt, ...) {
     va_list ap;
-    if (!log_last) {   /* premier appel (fil principal, avant les autres fils) */
-        log_last = GetTickCount64();
+    if (!log_last) {
+        log_last = log_now_ms();
+        if (!log_last) log_last = 1;
         setvbuf(stderr, NULL, _IOFBF, 1 << 16);
-        logf_ = fopen("pbr-recomp.log", "w");
+        logf_ = pbr_fopen("pbr-recomp.log", "w");
         if (logf_) setvbuf(logf_, NULL, _IOFBF, 1 << 16);
+#ifdef _WIN32
         SetUnhandledExceptionFilter(log_crash_filter);
+#endif
         atexit(log_atexit);
     }
     va_start(ap, fmt); vfprintf(stderr, fmt, ap); va_end(ap);
     if (logf_) { va_start(ap, fmt); vfprintf(logf_, fmt, ap); va_end(ap); }
-    ULONGLONG now = GetTickCount64();
+    uint64_t now = log_now_ms();
     if (now - log_last >= 1000) { log_last = now; hle_log_flush(); }
 }
 
@@ -230,11 +247,18 @@ void det_advance(uint64_t us) { det_t += us; }
 uint64_t det_ticks(void) { det_t += 1; return det_t * 6075u / 100u; }   /* base de temps Wii 60,75 MHz */
 uint64_t host_now_us(void) {
     if (g_det) return det_t;
+#ifdef _WIN32
     static double us_per_tick;
     LARGE_INTEGER t;
     if (__builtin_expect(us_per_tick == 0.0, 0)) { LARGE_INTEGER f; QueryPerformanceFrequency(&f); us_per_tick = 1e6 / (double)f.QuadPart; }
     QueryPerformanceCounter(&t);
     return (uint64_t)((double)t.QuadPart * us_per_tick * g_speed);
+#else
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    double us = (double)ts.tv_sec * 1e6 + (double)ts.tv_nsec * 1e-3;
+    return (uint64_t)(us * g_speed);
+#endif
 }
 static uint64_t ticks_to_us(uint64_t t) { return (uint64_t)((double)t * (1e6 / 60750000.0)); }
 
@@ -256,20 +280,38 @@ static hthread* alloc_thread(void) {
 }
 
 /* Le fil GP (gp_thread.c) poste des interruptions : accès aux événements protégés par un verrou court, et réveil du planificateur au repos. */
-static volatile LONG ev_lk;
-static volatile uint64_t ev_min_due;   /* borne inférieure de l'échéance des événements en attente (évite de parcourir la file à chaque point d'interruption) */
-static HANDLE sched_wake_ev;
+static volatile int32_t ev_lk;
+static volatile uint64_t ev_min_due;
 int g_mt_events;
-static void ev_lock(void) { while (InterlockedExchange(&ev_lk, 1)) YieldProcessor(); }
-static void ev_unlock(void) { InterlockedExchange(&ev_lk, 0); }
+static void ev_lock(void) { while (__atomic_exchange_n(&ev_lk, 1, __ATOMIC_ACQUIRE)) pbr_cpu_pause(); }
+static void ev_unlock(void) { __atomic_store_n(&ev_lk, 0, __ATOMIC_RELEASE); }
+#ifdef _WIN32
+static HANDLE sched_wake_ev;
 void sched_wake_idle(void) { if (sched_wake_ev) SetEvent(sched_wake_ev); }
+static DWORD WINAPI preempt_thread(LPVOID p);
+#else
+static pthread_mutex_t wake_mx = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t wake_cv = PTHREAD_COND_INITIALIZER;
+static volatile int wake_sig;
+void sched_wake_idle(void) {
+    pthread_mutex_lock(&wake_mx);
+    wake_sig = 1;
+    pthread_cond_signal(&wake_cv);
+    pthread_mutex_unlock(&wake_mx);
+}
+static void* preempt_thread(void* p);
+#endif
 void gx_poll_irqs(void);
 void gp_flush(void);
-static DWORD WINAPI preempt_thread(LPVOID p);
 void sched_enable_mt(void) {
+#ifdef _WIN32
     if (!sched_wake_ev) sched_wake_ev = CreateEventA(NULL, FALSE, FALSE, NULL);
     g_mt_events = 1;
-    static int started; if (!started && !g_det && getenv("PBR_IRQPOLL")) { started = 1; CreateThread(NULL, 0, preempt_thread, NULL, 0, NULL); }   /* essai PBR_IRQPOLL=1 : livraison à chaque point d'interruption ; mesuré plus lent (55,4 contre 58,0 i/s), désactivé */
+    static int started; if (!started && !g_det && getenv("PBR_IRQPOLL")) { started = 1; CreateThread(NULL, 0, preempt_thread, NULL, 0, NULL); }
+#else
+    g_mt_events = 1;
+    static int started; if (!started && !g_det && getenv("PBR_IRQPOLL")) { started = 1; pthread_t pt; pthread_create(&pt, NULL, preempt_thread, NULL); pthread_detach(pt); }
+#endif
 }
 void sched_post(uint64_t due, void (*fn)(void*), void* arg) {
     ev_lock();
@@ -278,10 +320,10 @@ void sched_post(uint64_t due, void (*fn)(void*), void* arg) {
         if (i + 1 > ev_hi) ev_hi = i + 1;
         if (due < ev_min_due) ev_min_due = due;
         ev_unlock();
-        if (g_mt_events) SetEvent(sched_wake_ev);
+        if (g_mt_events) sched_wake_idle();
         return;
     }
-    {   /* diagnostic : répartition des événements en attente */
+    {
         int n_now = 0, n_future = 0; uintptr_t f0 = 0; for (int i = 0; i < MAX_EVENTS; i++) if (events[i].used) { if (events[i].due <= host_now_us()) n_now++; else n_future++; f0 = (uintptr_t)events[i].fn; }
         hle_log("[events] pleine : %d dus, %d futurs, derniere fn=%p\n", n_now, n_future, (void*)f0);
     }
@@ -295,7 +337,13 @@ void sched_unpost(void (*fn)(void*), void* arg) {
     ev_unlock();
 }
 
-static void switch_out(void) { SwitchToFiber(host_fiber); }
+static void switch_out(void) {
+#ifdef _WIN32
+    SwitchToFiber(host_fiber);
+#else
+    pbr_fiber_switch(cur->fiber, host_fiber);
+#endif
+}
 
 static hthread* pick_ready(void) {
     hthread* best = NULL;
@@ -361,15 +409,32 @@ void ppc_irq_check(ppc_ctx* c) {
  * fonctions livrent tout de suite ce qui est dû (si MSR[EE] le permet) et attendent l'événement suivant sans dormir à l'aveugle. */
 void sched_service_now(ppc_ctx* c) { if (ev_min_due <= host_now_us() || (g_mt_events && gx_irqs_pending())) ppc_irq_check(c); }
 void sched_idle_wait_ms(unsigned ms) {
+#ifdef _WIN32
     if (!g_mt_events || !sched_wake_ev) { Sleep(ms); return; }
-    /* L'événement est aussi signalé par les sched_post du fil CPU lui-même : on le réarme, puis on ne dort que si rien n'est dû (sinon
-     * l'attente ressortait aussitôt et la boucle du jeu tournait à vide : 0,63 -> 0,85 cœur en menu). */
     ResetEvent(sched_wake_ev);
     uint64_t now = host_now_us();
     if (gx_irqs_pending() || ev_min_due <= now) return;
     uint64_t left = ev_min_due - now;
     WaitForSingleObject(sched_wake_ev, left < (uint64_t)ms * 1000u ? (DWORD)(left / 1000u) : ms);
+#else
+    if (!g_mt_events) { pbr_sleep_ms(ms); return; }
+    uint64_t now = host_now_us();
+    if (gx_irqs_pending() || ev_min_due <= now) return;
+    uint64_t left = ev_min_due - now;
+    uint64_t wait_us = left < (uint64_t)ms * 1000u ? left : (uint64_t)ms * 1000u;
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    ts.tv_nsec += (long)(wait_us * 1000u);
+    ts.tv_sec += ts.tv_nsec / 1000000000L;
+    ts.tv_nsec %= 1000000000L;
+    pthread_mutex_lock(&wake_mx);
+    wake_sig = 0;
+    if (!gx_irqs_pending() && ev_min_due > host_now_us())
+        pthread_cond_timedwait(&wake_cv, &wake_mx, &ts);
+    pthread_mutex_unlock(&wake_mx);
+#endif
 }
+#ifdef _WIN32
 static DWORD WINAPI preempt_thread(LPVOID p) {
     (void)p;
     for (;;) {
@@ -378,6 +443,16 @@ static DWORD WINAPI preempt_thread(LPVOID p) {
     }
     return 0;
 }
+#else
+static void* preempt_thread(void* p) {
+    (void)p;
+    for (;;) {
+        pbr_sleep_ms(1);
+        if (ev_min_due <= host_now_us() || gx_irqs_pending()) ppc_irq_pending = 1;
+    }
+    return NULL;
+}
+#endif
 
 static void run_due_events(void) {
     if (in_irq) return;
@@ -429,11 +504,14 @@ void irq_call(uint32_t fn, uint32_t a0, uint32_t a1, uint32_t a2) {
     irq_depth--;
 }
 
+#ifdef _WIN32
 static VOID CALLBACK thread_proc(LPVOID p) {
+#else
+static void thread_proc(void* p) {
+#endif
     hthread* t = (hthread*)p;
     t->ctx.r[3] = t->param;
     ppc_call_addr(&t->ctx, t->entry);
-    /* retour de la fonction : équivalent à OSExitThread(r3) */
     t->retval = t->ctx.r[3];
     t->state = TS_DEAD;
     wr16(t->addr + 0x2C8, 8);
@@ -442,12 +520,20 @@ static VOID CALLBACK thread_proc(LPVOID p) {
 }
 
 void sched_run(uint32_t main_entry, uint32_t main_addr, uint32_t stack_top) {
+#ifdef _WIN32
     host_fiber = ConvertThreadToFiber(NULL);
     timeBeginPeriod(1);
+#else
+    host_fiber = pbr_fiber_init_main();
+#endif
     hthread* t = alloc_thread();
     t->addr = main_addr; t->prio = 16; t->entry = main_entry;
     t->ctx.r[1] = stack_top; t->ctx.msr = 0x8000;
+#ifdef _WIN32
     t->fiber = CreateFiber(32u << 20, thread_proc, t);
+#else
+    t->fiber = pbr_fiber_create(8u << 20, thread_proc, t);
+#endif
     wr16(main_addr + 0x2C8, 2); wr32(main_addr + 0x2D0, 16); wr32(main_addr + 0x2D4, 16);
     make_ready(t);
     while (!sched_quit_flag) {
@@ -458,7 +544,11 @@ void sched_run(uint32_t main_entry, uint32_t main_addr, uint32_t stack_top) {
         if (n) {
             cur = n; n->state = TS_RUN;
             wr32(LOWMEM_CURRENT_THREAD, n->addr);
+#ifdef _WIN32
             SwitchToFiber(n->fiber);
+#else
+            pbr_fiber_switch(host_fiber, n->fiber);
+#endif
             cur = NULL;
             continue;
         }
@@ -477,7 +567,18 @@ void sched_run(uint32_t main_entry, uint32_t main_addr, uint32_t stack_top) {
         }
         uint64_t now = host_now_us();
         if (g_det) { if (next > det_t) det_t = next; continue; }
-        if (next > now) { uint64_t d = (uint64_t)((double)(next - now) / g_speed); { unsigned long long t0 = __builtin_ia32_rdtsc(); if (d > 2000) { if (g_mt_events) WaitForSingleObject(sched_wake_ev, (DWORD)(d / 1000) - 1); else Sleep((DWORD)(d / 1000) - 1); } else Sleep(0); g_sched_idle_tsc += __builtin_ia32_rdtsc() - t0; } }
+        if (next > now) {
+            uint64_t d = (uint64_t)((double)(next - now) / g_speed);
+            unsigned long long t0 = pbr_rdtsc();
+            if (d > 2000) {
+                unsigned ms = (unsigned)(d / 1000u) - 1u;
+                if (g_mt_events) sched_idle_wait_ms(ms);
+                else pbr_sleep_ms(ms);
+            } else {
+                pbr_yield();
+            }
+            g_sched_idle_tsc += pbr_rdtsc() - t0;
+        }
     }
 }
 void sched_dump(void) {
@@ -514,14 +615,22 @@ HLE(OSCreateThread) {
     uint32_t attr = ARG(6);
     /* L'espace OSThread d'un thread terminé peut être réutilisé : on libère l'ancien enregistrement. */
     for (int i = 0; i < MAX_THREADS; i++) if (threads[i].state == TS_DEAD && threads[i].addr == addr && &threads[i] != cur) {
+#ifdef _WIN32
         if (threads[i].fiber) DeleteFiber(threads[i].fiber);
+#else
+        if (threads[i].fiber) pbr_fiber_destroy(threads[i].fiber);
+#endif
         threads[i].state = TS_FREE;
     }
     hthread* t = alloc_thread();
     hle_log("[thr] creation %08X entry=%08X prio=%d stack=%08X taille=%X\n", addr, entry, prio, stack, size);
     t->addr = addr; t->entry = entry; t->param = param; t->prio = prio; t->suspend = 1; t->detached = attr & 1;
     t->ctx.r[1] = stack - 8; t->ctx.r[2] = c->r[2]; t->ctx.r[13] = c->r[13]; t->ctx.msr = 0x8000;
+#ifdef _WIN32
     t->fiber = CreateFiber(4u << 20, thread_proc, t);
+#else
+    t->fiber = pbr_fiber_create(4u << 20, thread_proc, t);
+#endif
     t->state = TS_READY;
     memset(PPC_MEM(addr), 0, 0x318);
     wr16(addr + T_STATE, 1); wr16(addr + T_ATTR, attr & 1); wr32(addr + T_SUSP, 1);

@@ -1,0 +1,61 @@
+name: Build & Verify Cross-Platform Runtime
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  unit-tests:
+    name: Python Unit Tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Run launcher & wiidisc tests
+        run: python -W error::ResourceWarning -m unittest launcher.test_core launcher.test_wiidisc -v
+
+  runtime-linux:
+    name: Runtime Compile Check (Linux x86_64 + SDL2)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install SDL2 and OpenGL headers
+        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev libgl1-mesa-dev cmake ninja-build
+      - name: Configure and compile portable runtime
+        run: |
+          cmake -B build-ci -G Ninja -DPBR_RUNTIME_ONLY=ON
+          cmake --build build-ci
+
+  runtime-macos:
+    name: Runtime Compile Check (macOS arm64 + SDL2)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install SDL2
+        run: brew install sdl2 cmake ninja
+      - name: Configure and compile portable runtime
+        run: |
+          cmake -B build-ci -G Ninja -DPBR_RUNTIME_ONLY=ON
+          cmake --build build-ci
+
+  runtime-windows:
+    name: Runtime Compile Check (Windows MinGW-w64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Syntax & compile check native Win32 runtime
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem recomp\runtime\*.c | Where-Object { $_.Name -notin @('test_main.c','platform_sdl.c','audio_sdl.c','fiber_posix.c') }
+          foreach ($f in $files) {
+            gcc -O2 -Wall -Wextra -Wno-unused-parameter -c -Irecomp/runtime $f.FullName -o "$($f.BaseName).o"
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+          }

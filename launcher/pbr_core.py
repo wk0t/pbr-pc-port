@@ -41,7 +41,7 @@ PAD_SOURCES = ([("Aucun", "none")]
                   for d in ("+", "-")]
                + [("Gâchette gauche (LT)", "lt"), ("Gâchette droite (RT)", "rt")])
 
-VERSION = "1.4.0"   # version du portage (lanceur + paquet) ; package.py la lit pour les informations de version de l'exe
+VERSION = "1.5.0"   # version du portage (lanceur + paquet) ; package.py la lit pour les informations de version de l'exe
 
 GAME_ID = "RPBP01"
 DOL_SHA1 = "ffcd539d239722b8bb27e45c9ad4aacc818c8933"                   # main.dol de RPBP01 (recomp/dol.py)
@@ -63,13 +63,17 @@ DEFAULT_SETTINGS = {"scale": 1, "aniso": 0, "fullscreen": 0, "limit60": 1, "volu
                     "language": 3, "soundmode": 1, "clock": 0,
                     "vsync": 0, "aspect": 0, "oscursor": 0, "priority": 0, "bgpause": 0,
                     "bright": 100, "contrast": 100, "satur": 100, "gamma": 100, "pixfilter": 0, "aa": 0,
-                    "msaa": 0, "fpscap": 60, "framegen": 0, "ssao": 0, "tonemap": 0, "vibrance": 100, "crt": 0, "rumble": 1}
+                    "msaa": 0, "fpscap": 60, "framegen": 0, "ssao": 0, "tonemap": 0, "vibrance": 100, "crt": 0, "rumble": 1,
+                    "overscan": 0, "texfilter": 0, "lodbias": 0, "bloom": 0, "deband": 0, "colorblind": 0, "vignette": 0, "grain": 0,
+                    "monitor": 0, "clipcursor": 0, "hud_pos": 0, "ffspeed": 2, "bgmute": 0, "lowlat": 0,
+                    "audiobuf": 1, "stereowidth": 100, "limiter": 1, "ptrsens": 100, "deadzone": 20, "rumble_str": 100, "invy": 0}
 
 GRAPHICS_PRESETS = {
-    "low": {"scale": 1, "msaa": 0, "aniso": 0, "upscale": 0, "sharp": 2, "aa": 0, "ssao": 0, "fpscap": 60, "framegen": 0, "tonemap": 0, "crt": 0, "reverb": 0, "vsync": 1},
-    "balanced": {"scale": 2, "msaa": 2, "aniso": 4, "upscale": 3, "sharp": 2, "aa": 1, "ssao": 0, "fpscap": 120, "framegen": 1, "tonemap": 0, "crt": 0, "reverb": 1, "vsync": 0},
-    "quality": {"scale": 3, "msaa": 4, "aniso": 8, "upscale": 1, "sharp": 1, "aa": 3, "ssao": 1, "fpscap": 144, "framegen": 1, "tonemap": 1, "crt": 0, "reverb": 1, "vsync": 0},
-    "ultra": {"scale": 5, "msaa": 4, "aniso": 16, "upscale": 5, "sharp": 1, "aa": 3, "ssao": 2, "fpscap": 0, "framegen": 2, "tonemap": 1, "crt": 0, "reverb": 1, "vsync": 0},
+    "low": {"scale": 1, "msaa": 0, "aniso": 0, "texfilter": 0, "upscale": 0, "sharp": 2, "aa": 0, "ssao": 0, "bloom": 0, "deband": 0, "fpscap": 60, "framegen": 0, "tonemap": 0, "crt": 0, "reverb": 0, "vsync": 1, "lowlat": 0},
+    "balanced": {"scale": 2, "msaa": 2, "aniso": 4, "texfilter": 0, "upscale": 3, "sharp": 2, "aa": 1, "ssao": 0, "bloom": 1, "deband": 1, "fpscap": 120, "framegen": 1, "tonemap": 0, "crt": 0, "reverb": 1, "vsync": 0, "lowlat": 0},
+    "quality": {"scale": 3, "msaa": 4, "aniso": 8, "texfilter": 0, "upscale": 1, "sharp": 1, "aa": 3, "ssao": 1, "bloom": 1, "deband": 1, "fpscap": 144, "framegen": 1, "tonemap": 1, "crt": 0, "reverb": 1, "vsync": 0, "lowlat": 0},
+    "ultra": {"scale": 5, "msaa": 4, "aniso": 16, "texfilter": 0, "upscale": 5, "sharp": 1, "aa": 3, "ssao": 2, "bloom": 2, "deband": 1, "fpscap": 0, "framegen": 2, "tonemap": 1, "crt": 0, "reverb": 1, "vsync": 0, "lowlat": 0},
+    "purist": {"scale": 2, "msaa": 2, "aniso": 4, "texfilter": 0, "upscale": 6, "sharp": 2, "aa": 0, "ssao": 0, "bloom": 0, "deband": 0, "fpscap": 60, "framegen": 0, "tonemap": 0, "crt": 0, "reverb": 1, "vsync": 1, "lowlat": 1},
 }
 
 
@@ -159,7 +163,7 @@ def benchmark(cfg, log, seconds=15):
     if draws:
         line += " ; dessin GL moyen %.2f ms/image" % (sum(draws) / len(draws))
     st = load_settings()
-    up_names = ["off", "FSR 1", "NIS", "CAS", "SGSR", "TSR"]
+    up_names = ["off", "FSR 1", "NIS", "CAS", "SGSR", "TSR", "Lanczos-3"]
     up_s = up_names[st.get("upscale", 0)] if 0 <= st.get("upscale", 0) < len(up_names) else "?"
     line += "  [réglages mesurés : échelle interne x%d, MSAA %dx, upscaler %s, vsync %s]" % (
         st.get("scale", 1), st.get("msaa", 0), up_s, "on" if st.get("vsync") else "off")
@@ -254,11 +258,35 @@ def list_pads(log=print):
 # ------------------------------------------------------------------------------------------------ outils
 
 def cpu_has_avx2():
-    try:
-        import ctypes
-        return bool(ctypes.windll.kernel32.IsProcessorFeaturePresent(40))   # PF_AVX2_INSTRUCTIONS_AVAILABLE
-    except Exception:
-        return False
+    if sys.platform.startswith("win"):
+        try:
+            import ctypes
+            return bool(ctypes.windll.kernel32.IsProcessorFeaturePresent(40))   # PF_AVX2_INSTRUCTIONS_AVAILABLE
+        except Exception:
+            return False
+    if sys.platform.startswith("linux"):
+        try:
+            with open("/proc/cpuinfo", encoding="utf8", errors="ignore") as f:
+                return "avx2" in f.read().lower()
+        except OSError:
+            return False
+    if sys.platform == "darwin":
+        try:
+            r = subprocess.run(["sysctl", "-n", "hw.optional.avx2_0"], capture_output=True, text=True, timeout=2)
+            return r.stdout.strip() == "1"
+        except Exception:
+            return False
+    return False
+
+
+def open_path(path):
+    """Ouvre un fichier ou dossier dans l'explorateur système (Windows, macOS, Linux)."""
+    if sys.platform.startswith("win"):
+        os.startfile(path)
+    elif sys.platform == "darwin":
+        subprocess.Popen(["open", path])
+    else:
+        subprocess.Popen(["xdg-open", path])
 
 
 def _reg_dolphin_dirs():
@@ -386,6 +414,12 @@ def ensure_nodtool(log, cancel=lambda: False):
 
 def find_gcc(cfg=None):
     cands = [(cfg or {}).get("gcc", ""), os.environ.get("PBR_GCC", ""), shutil.which("gcc") or ""]
+    if not sys.platform.startswith("win"):
+        cands.append(shutil.which("clang") or "")
+        for c in cands:
+            if c and os.path.isfile(c):
+                return os.path.realpath(c)
+        return ""
     cands += [os.path.join(TOOLS_DIR, "mingw64", "bin", "gcc.exe")]
     cands += glob.glob(os.path.join(TOOLS_DIR, "*", "bin", "gcc.exe"))
     cands += [r"C:\mingw64\bin\gcc.exe", r"C:\msys64\ucrt64\bin\gcc.exe", r"C:\msys64\mingw64\bin\gcc.exe",
@@ -495,7 +529,8 @@ def find_symbols():
 
 
 def find_exe():
-    names = ["pbr_recomp_v3.exe", "pbr_recomp.exe"] if cpu_has_avx2() else ["pbr_recomp.exe"]
+    ext = ".exe" if sys.platform.startswith("win") else ""
+    names = ["pbr_recomp_v3" + ext, "pbr_recomp" + ext] if cpu_has_avx2() else ["pbr_recomp" + ext]
     for n in names:
         for d in (BUILD_DIR, HERE, ROOT):
             p = os.path.join(d, n)
@@ -702,9 +737,12 @@ def generate(symbols, log, gdir=None):
 
 
 def compile_game(cfg, log, cancel=lambda: False):
-    gcc = ensure_gcc(cfg, log, cancel)
+    gcc = ensure_gcc(cfg, log, cancel) if sys.platform.startswith("win") else (find_gcc(cfg) or "")
+    if not gcc:
+        raise PrepareError("Compilateur C (gcc/clang) introuvable. Installez gcc/clang et libsdl2-dev.")
     env = {"PBR_GCC": gcc, "PATH": os.path.dirname(gcc) + os.pathsep + os.environ.get("PATH", "")}
-    variants = [([], "pbr_recomp.exe")] + ([(["--arch", "v3"], "pbr_recomp_v3.exe")] if cpu_has_avx2() else [])
+    ext = ".exe" if sys.platform.startswith("win") else ""
+    variants = [([], "pbr_recomp" + ext)] + ([(["--arch", "v3"], "pbr_recomp_v3" + ext)] if cpu_has_avx2() else [])
     for extra, exe in variants:
         log("Compilation de " + exe + " (la première fois : ~10 minutes) ...")
         ok = False
@@ -770,7 +808,7 @@ def source_stamps():
     """(générateur, moteur) : empreintes du recompilateur (recomp/*.py) et du moteur (recomp/runtime/*.c, *.h). Une nouvelle version du
     portage (mise à jour par RecompLauncher ou à la main) change ces fichiers : le code C est alors régénéré et/ou recompilé."""
     out = []
-    for sub, pats in (("recomp", ("*.py", "hle.txt")), (os.path.join("recomp", "runtime"), ("*.c", "*.h"))):
+    for sub, pats in (("recomp", ("*.py", "hle.txt")), (os.path.join("recomp", "runtime"), ("*.c", "*.h", "*.S"))):
         h = hashlib.sha256()
         for pat in pats:
             for p in sorted(glob.glob(os.path.join(ROOT, sub, pat))):
@@ -1209,3 +1247,287 @@ def local_lan_ip():
         return "127.0.0.1"
     finally:
         s.close()
+
+
+# ------------------------------------------------------------------------------------------------ v1.5 : matériel, profils, cache shaders, captures & diagnostic
+
+def _format_bytes(n):
+    n = int(n or 0)
+    if n < 1024:
+        return f"{n} o"
+    if n < 1024 * 1024:
+        return f"{n / 1024:.1f} Ko"
+    if n < 1024 * 1024 * 1024:
+        return f"{n / (1024 * 1024):.1f} Mo"
+    return f"{n / (1024 * 1024 * 1024):.2f} Go"
+
+
+def _detect_gpu_name():
+    """Nom du GPU depuis le journal OpenGL récent (rapide et exact) ou le registre Windows (aucun processus lancé)."""
+    for log_path in (os.path.join(HERE, "pbr-recomp.log"), os.path.join(ROOT, "pbr-recomp.log")):
+        if os.path.isfile(log_path):
+            try:
+                with open(log_path, encoding="utf-8", errors="ignore") as f:
+                    for line in f:
+                        m = re.search(r"OpenGL\s*:\s*([^(\r\n]+)", line)
+                        if m:
+                            name = m.group(1).strip()
+                            if name and "microsoft" not in name.lower():
+                                return name
+            except OSError:
+                pass
+    if sys.platform.startswith("win"):
+        try:
+            import winreg
+            base = r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"
+            gpus = []
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, base) as k:
+                for i in range(16):
+                    try:
+                        sub = winreg.EnumKey(k, i)
+                    except OSError:
+                        break
+                    if not sub.isdigit():
+                        continue
+                    try:
+                        with winreg.OpenKey(k, sub) as sk:
+                            desc, _ = winreg.QueryValueEx(sk, "DriverDesc")
+                            if desc and "basic display" not in desc.lower():
+                                gpus.append(str(desc).strip())
+                    except OSError:
+                        pass
+            for g in gpus:
+                if any(tok in g.lower() for tok in ("rtx", "gtx", "radeon rx", "arc ", "quadro")):
+                    return g
+            if gpus:
+                return gpus[0]
+        except Exception:
+            pass
+    return "GPU OpenGL 3.3"
+
+
+def detect_hardware():
+    """Détection matérielle instantanée (CPU, cœurs, AVX2, RAM, écran Hz, GPU) sans lancer de processus externe."""
+    import platform
+    hw = {
+        "os": f"{platform.system()} {platform.release()}",
+        "arch": platform.machine() or "x86_64",
+        "cpu": platform.processor() or "Processeur inconnu",
+        "cores": os.cpu_count() or 1,
+        "avx2": cpu_has_avx2(),
+        "ram_gb": 0.0,
+        "gpu": _detect_gpu_name(),
+        "display_w": 1920,
+        "display_h": 1080,
+        "display_hz": 60,
+    }
+    if sys.platform.startswith("win"):
+        try:
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0") as k:
+                hw["cpu"] = str(winreg.QueryValueEx(k, "ProcessorNameString")[0]).strip()
+        except Exception:
+            pass
+        try:
+            import ctypes
+            class MEMSTAT(ctypes.Structure):
+                _fields_ = [("dwLength", ctypes.c_uint32), ("dwMemoryLoad", ctypes.c_uint32),
+                            ("ullTotalPhys", ctypes.c_uint64), ("ullAvailPhys", ctypes.c_uint64),
+                            ("ullTotalPageFile", ctypes.c_uint64), ("ullAvailPageFile", ctypes.c_uint64),
+                            ("ullTotalVirtual", ctypes.c_uint64), ("ullAvailVirtual", ctypes.c_uint64),
+                            ("ullAvailExtendedVirtual", ctypes.c_uint64)]
+            ms = MEMSTAT()
+            ms.dwLength = ctypes.sizeof(ms)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(ms)):
+                hw["ram_gb"] = round(ms.ullTotalPhys / (1024 ** 3), 1)
+        except Exception:
+            pass
+        try:
+            import ctypes
+            class DEVMODEW(ctypes.Structure):
+                _fields_ = [("dmDeviceName", ctypes.c_wchar * 32), ("dmSpecVersion", ctypes.c_uint16),
+                            ("dmDriverVersion", ctypes.c_uint16), ("dmSize", ctypes.c_uint16),
+                            ("dmDriverExtra", ctypes.c_uint16), ("dmFields", ctypes.c_uint32),
+                            ("dmPositionX", ctypes.c_int32), ("dmPositionY", ctypes.c_int32),
+                            ("dmDisplayOrientation", ctypes.c_uint32), ("dmDisplayFixedOutput", ctypes.c_uint32),
+                            ("dmColor", ctypes.c_int16), ("dmDuplex", ctypes.c_int16),
+                            ("dmYResolution", ctypes.c_int16), ("dmTTOption", ctypes.c_int16),
+                            ("dmCollate", ctypes.c_int16), ("dmFormName", ctypes.c_wchar * 32),
+                            ("dmLogPixels", ctypes.c_uint16), ("dmBitsPerPel", ctypes.c_uint32),
+                            ("dmPelsWidth", ctypes.c_uint32), ("dmPelsHeight", ctypes.c_uint32),
+                            ("dmDisplayFlags", ctypes.c_uint32), ("dmDisplayFrequency", ctypes.c_uint32)]
+            dm = DEVMODEW()
+            dm.dmSize = ctypes.sizeof(dm)
+            if ctypes.windll.user32.EnumDisplaySettingsW(None, -1, ctypes.byref(dm)):
+                if dm.dmPelsWidth >= 640 and dm.dmPelsHeight >= 480:
+                    hw["display_w"] = int(dm.dmPelsWidth)
+                    hw["display_h"] = int(dm.dmPelsHeight)
+                if 24 <= dm.dmDisplayFrequency <= 500:
+                    hw["display_hz"] = int(dm.dmDisplayFrequency)
+        except Exception:
+            pass
+    elif sys.platform.startswith("linux"):
+        try:
+            with open("/proc/cpuinfo", encoding="utf8", errors="ignore") as f:
+                for line in f:
+                    if line.lower().startswith("model name"):
+                        hw["cpu"] = line.split(":", 1)[1].strip()
+                        break
+        except OSError:
+            pass
+        try:
+            with open("/proc/meminfo", encoding="utf8", errors="ignore") as f:
+                for line in f:
+                    if line.startswith("MemTotal:"):
+                        kb = int(line.split()[1])
+                        hw["ram_gb"] = round(kb / (1024 ** 2), 1)
+                        break
+        except OSError:
+            pass
+    return hw
+
+
+def recommend_preset(hw):
+    """Suggère un profil graphique cohérent avec le matériel détecté : (clé_preset, explication)."""
+    gpu = (hw.get("gpu") or "").lower()
+    ram = float(hw.get("ram_gb") or 0)
+    cores = int(hw.get("cores") or 1)
+    high_gpu = any(t in gpu for t in ("rtx 40", "rtx 50", "rtx 307", "rtx 308", "rtx 309", "rx 7800", "rx 7900", "rx 6800", "rx 6900"))
+    mid_gpu = any(t in gpu for t in ("rtx 30", "rtx 20", "gtx 16", "gtx 107", "gtx 108", "rx 6600", "rx 6700", "rx 7600", "rx 7700", "arc a7", "arc b5"))
+    igpu = any(t in gpu for t in ("uhd", "iris", "vega", "radeon(tm) graphics", "610m", "680m", "780m", "hd graphics"))
+    if high_gpu and ram >= 15 and cores >= 8:
+        return "ultra", "GPU haut de gamme détecté : rendu 5x, TSR, SMAA, SSAO Moyen et Flux optique HQ."
+    if (high_gpu or mid_gpu) and ram >= 7 and cores >= 6:
+        return "quality", "GPU dédié performant : rendu 3x 1440p, MSAA 4x, FSR 1, SMAA, Bloom subtil et 144 FPS."
+    if igpu or (ram > 0 and ram < 7.5) or cores <= 4:
+        return "low", "Configuration légère / iGPU détectée : rendu natif 1x, VSync 60 Hz, charge GPU réduite."
+    return "balanced", "Profil polyvalent 1080p : rendu 2x, MSAA 2x, CAS, Bloom subtil et fluidité 120 FPS."
+
+
+def export_profile(path, st):
+    """Exporte les réglages du jeu (pbr-settings.cfg) vers un profil portable."""
+    with open(path, "w", encoding="utf8") as f:
+        f.write(f"# Profil PBR PC Port v{VERSION}\n")
+        for k in DEFAULT_SETTINGS:
+            f.write(f"{k}={int(st.get(k, DEFAULT_SETTINGS[k]))}\n")
+
+
+def import_profile(path):
+    """Charge et valide un profil .cfg exporté. Renvoie le dictionnaire de réglages complet."""
+    st = dict(DEFAULT_SETTINGS)
+    found = 0
+    with open(path, encoding="utf8") as f:
+        for line in f:
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, _, v = line.partition("=")
+            k = k.strip()
+            if k in st:
+                try:
+                    st[k] = int(v.strip())
+                    found += 1
+                except ValueError:
+                    pass
+    if found == 0:
+        raise PrepareError("Ce fichier ne contient aucun réglage PBR reconnu.")
+    return st
+
+
+def shader_cache_info():
+    p = os.path.join(BUILD_DIR, "shader-cache.bin")
+    if os.path.isfile(p):
+        sz = os.path.getsize(p)
+        return {"path": p, "exists": True, "size_bytes": sz, "size_human": _format_bytes(sz)}
+    return {"path": p, "exists": False, "size_bytes": 0, "size_human": "0 o"}
+
+
+def clear_shader_cache():
+    info = shader_cache_info()
+    if not info["exists"]:
+        return False, "Aucun cache de shaders à supprimer."
+    try:
+        os.remove(info["path"])
+        return True, f"Cache supprimé ({info['size_human']} libérés)."
+    except OSError as e:
+        return False, f"Impossible de supprimer le cache (jeu en cours ?) : {e}"
+
+
+def list_screenshots():
+    """Liste les captures d'écran (screenshots/*.png et *.bmp), les plus récentes d'abord."""
+    sdir = os.path.join(ROOT, "screenshots")
+    if not os.path.isdir(sdir):
+        return []
+    out = []
+    for fn in os.listdir(sdir):
+        if os.path.splitext(fn)[1].lower() not in (".png", ".bmp"):
+            continue
+        p = os.path.join(sdir, fn)
+        if not os.path.isfile(p):
+            continue
+        try:
+            st = os.stat(p)
+            out.append({"name": fn, "path": p, "size_bytes": st.st_size,
+                        "size_human": _format_bytes(st.st_size), "mtime": st.st_mtime})
+        except OSError:
+            pass
+    out.sort(key=lambda x: x["mtime"], reverse=True)
+    return out
+
+
+def delete_screenshot(path):
+    """Supprime une capture située strictement dans screenshots/."""
+    sdir = os.path.realpath(os.path.join(ROOT, "screenshots"))
+    real = os.path.realpath(path)
+    if not real.startswith(sdir + os.sep) or not os.path.isfile(real):
+        raise PrepareError("Capture introuvable ou hors du dossier screenshots/.")
+    os.remove(real)
+
+
+def run_diagnostics(cfg):
+    """System Doctor : vérifie disque, empreintes, compilateur, fraîcheur du binaire, AVX2, cache shaders, sauvegarde et matériel."""
+    rows = []
+    gdir = game_dir(cfg)
+    dok, dmsg = check_game_dir(gdir) if os.path.isdir(gdir) else (False, "Non extrait")
+    rows.append(("Disque européen (RPBP01)", "ok" if dok else "err", dmsg))
+
+    sym = find_symbols()
+    rows.append(("Table des symboles", "ok" if sym else "warn", sym or "Sera téléchargée au premier build"))
+
+    gcc = find_gcc(cfg)
+    rows.append(("Compilateur C (GCC/Clang)", "ok" if gcc else "warn", gcc or "Installé automatiquement à la préparation"))
+
+    ext_tool = find_dolphin_tool(cfg) or find_nodtool()
+    rows.append(("Extracteur d'image Wii", "ok" if ext_tool else "warn", ext_tool or "nodtool téléchargé automatiquement"))
+
+    exe = find_exe()
+    if exe:
+        cur, old = source_stamps(), read_stamp()
+        fresh = (old == cur) or (old is None)
+        variant = "AVX2 (x86-64-v3)" if "_v3" in os.path.basename(exe) else "Standard (x86-64)"
+        if fresh:
+            rows.append(("Exécutable compilé", "ok", f"{os.path.basename(exe)} [{variant}] — à jour"))
+        else:
+            rows.append(("Exécutable compilé", "warn", f"{os.path.basename(exe)} — sources modifiées, recompilation recommandée"))
+    else:
+        rows.append(("Exécutable compilé", "err", "Absent — cliquez sur « Préparer le jeu »"))
+
+    shc = shader_cache_info()
+    rows.append(("Cache shaders OpenGL", "ok" if shc["exists"] else "warn",
+                 f"{shc['size_human']} ({os.path.basename(shc['path'])})" if shc["exists"] else "Pas encore créé (créé au 1er lancement)"))
+
+    if save_present():
+        sp = os.path.join(NAND_DIR, "GeniusPbr", "PbrSaveData")
+        rows.append(("Sauvegarde Wii", "ok", f"Présente ({_format_bytes(os.path.getsize(sp))})"))
+    else:
+        rows.append(("Sauvegarde Wii", "warn", "Aucune (créée automatiquement à la 1re partie)"))
+
+    packs = list_mod_packs(cfg)
+    act_packs = sum(1 for p in packs if p["enabled"])
+    rows.append(("Packs de textures / Mods", "ok", f"{act_packs}/{len(packs)} actif(s)"))
+
+    hw = detect_hardware()
+    rows.append(("Matériel détecté", "ok",
+                 f"{hw['cpu']} ({hw['cores']} threads, AVX2={'oui' if hw['avx2'] else 'non'}) · {hw['ram_gb']} Go RAM · {hw['gpu']} · {hw['display_w']}×{hw['display_h']}@{hw['display_hz']} Hz"))
+    return rows
+

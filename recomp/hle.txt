@@ -66,8 +66,7 @@ addr: 0x8029AF78 DSPAssertTask
 addr: 0x8029ADF8 DSPCheckMailToDSP
 addr: 0x8029AE2C DSPSendMailToDSP
 
-# Crochet d'entree : la reverberation AXFX (code du jeu recompile) est executee par un fil hote dedie (ax_aux.c) pour liberer le fil CPU.
-entry-hook: 0x802928E4 aux_offload
+# Réverbération AXFX (0x802928E4) : remplacée par un HLE C natif bit-exact dans hle_fast.c (AXFXReverbHiExpCallback).
 
 stub-re: ^(EXI|SI)[A-Z]
 stub-re: ^AI[A-Z]

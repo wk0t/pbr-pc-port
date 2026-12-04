@@ -6,7 +6,7 @@ This guide covers everything a player needs: installation, first launch, every l
 
 | Item | Notes |
 | --- | --- |
-| Windows 10 or 11, 64-bit | Linux and macOS are not supported yet. |
+| Windows 10 or 11, 64-bit | Primary verified platform. Experimental Linux, macOS, and Android source/CMake/NDK builds are included in v1.5.0 but have not been tested on physical target devices yet. |
 | A GPU with OpenGL 3.3 | Any GPU from the last ten years. Update the driver; the "Microsoft Basic Display Adapter" is not enough. |
 | MinGW-w64 GCC 13 or newer | Downloaded automatically by the launcher if absent, or detected in `C:\mingw64`, `C:\msys64\ucrt64`, `C:\w64devkit` or `PATH`. |
 | Your own disc image | *Pokémon Battle Revolution*, European version **RPBP01**, revision 0. `.iso`, `.rvz`, `.wia`, `.gcz`, `.wbfs`, `.ciso` or extracted folder (`sys\` + `files\`). Disc extractor (`nodtool`) downloaded automatically if needed. |
@@ -40,27 +40,33 @@ Optional: **Profile-guided optimisation** adds about 35 minutes once and saves a
 
 Click **PLAY** [JOUER]. The launcher minimises itself while you play (can be disabled in **Advanced**). Close the game window or press Alt+F4 to quit; your settings are saved.
 
-## 5. Launcher options
+## 5. Launcher options (v1.5.0)
 
-### Graphics & FPS
+Use **`Ctrl+F`** in the sidebar search bar to jump instantly to any of the 54 settings across all 10 sections. The **Home** page includes a **Hardware Advisor** that recommends a profile for your CPU/GPU.
+
+### Rendering & FPS
 | Option | Effect |
 | --- | --- |
-| Quick Presets (Home) | 4 one-click profiles: **APU Performance**, **Balanced 1080p**, **Quality 1440p**, and **Ultra 4K**. |
+| Quick Presets (Home) | 5 one-click profiles: **APU Performance**, **Balanced 1080p**, **Quality 1440p**, **Ultra 4K**, and **Wii Purist**. |
 | Internal resolution | Renders the 3D scene at 1× to 8× the Wii resolution (480p to 4K+). |
 | Hardware MSAA | OpenGL hardware multisampling (`2x`, `4x`, `8x`) on the 3D EFB. |
-| GPU Upscaler | 6 cross-GPU OpenGL 3.3 algorithms: Bilinear, **AMD FSR 1**, **NVIDIA NIS**, **AMD FidelityFX CAS**, **Qualcomm Snapdragon GSR v1**, **Temporal Super Resolution (TSR)**. NVIDIA DLSS is not available on OpenGL (D3D11/D3D12/Vulkan only). |
+| GPU Upscaler | 7 cross-GPU OpenGL 3.3 algorithms: Bilinear, **AMD FSR 1**, **NVIDIA NIS**, **AMD FidelityFX CAS**, **Qualcomm Snapdragon GSR v1**, **Temporal Super Resolution (TSR)**, and **Lanczos-3**. NVIDIA DLSS is not available on OpenGL (D3D11/D3D12/Vulkan only). |
 | Post-antialiasing | **FXAA 3.11** (standard / strong) or **SMAA** (high quality). |
-| Anisotropic filtering | Sharper textures at grazing angles (`2x` to `16x`). |
-| Ambient occlusion (SSAO) | Depth-buffer contact shadows (`Subtle` / `Medium`). |
+| Anisotropic, Texture Filtering & LOD Bias | Anisotropic filtering (`2x`–`16x`), forced Linear/Nearest texture filtering, and mipmap LOD bias (`-2.00` to `+2.00`). |
+| Ambient occlusion (SSAO) & Bloom | Depth-buffer contact shadows (`Subtle` / `Medium`) and 3-pass Gaussian **Bloom** (`Subtle` / `Medium`). |
 | Target FPS & Optical-Flow > 60 FPS | Unlocks presentation to **90 / 120 / 144 / 165 / 240 / Monitor Hz / Unlimited** using **GPU Bidirectional Optical-Flow Frame Generation** while keeping Wii logic and audio locked at exact 60 Hz. |
-| Performance HUD (F3) | Hidden, Compact, or **Full Telemetry HUD** (presented FPS, Wii logic, MSAA, Upscaler, GPU time). |
-| Window / Aspect / Fullscreen / 16:9 / V-Sync | Preset or custom window size, keep-aspect / stretch / integer pixels, borderless fullscreen (`F11`), native Wii 16:9. |
+| Low-Latency GPU Sync | Synchronizes CPU/GPU per frame (`0 queued frames`) for lowest input lag. |
+| Performance HUD (F3) & Corner | Hidden, Compact, or **Full Telemetry HUD with live 60-frame frametime graph**, placeable in any of the 4 screen corners. |
+| Display, Monitor, Aspect & Overscan | Preset or custom window size, **multi-monitor fullscreen selection**, keep-aspect / stretch / integer pixels / **Ultrawide 21:9** / **Force 4:3**, **Overscan crop (0–8%)**, borderless fullscreen (`F11`), native Wii 16:9, V-Sync. |
 
-### Image & Color
-Brightness, contrast, saturation, **smart vibrance**, and gamma (100 % = original), **Tone Mapping** (ACES Filmic, Reinhard HDR, Pokétopia Vivid), **retro CRT / Scanlines**, and sharp pixel scaling.
+### Image & Post-FX
+Brightness, contrast, saturation, **smart vibrance**, and gamma (100 % = original), **Tone Mapping** (ACES Filmic, Reinhard HDR, Pokétopia Vivid), **Color Debanding**, **Colorblind Accessibility** (Protanopia / Deuteranopia / Tritanopia), **Cinematic Vignette**, **Film Grain**, **retro CRT / Scanlines**, and sharp pixel scaling.
 
 ### Audio & Wii Console
-Volume, mute, reverb, Mono/Stereo/Surround, console language, console clock, **XInput controller rumble**, and Windows cursor toggle.
+Volume, mute, **Mute in background**, native float reverb, **Audio Latency Buffer** (45 ms Low / 90 ms Normal / 140 ms Safe), **Mid/Side Stereo Width** (0–200%), **Soft Peak Limiter**, Mono/Stereo/Surround, console language, and console clock.
+
+### Controls
+Keyboard, mouse, 1–4 XInput/DirectInput gamepads (`pbr-padmap.cfg`), **XInput controller rumble** with adjustable **vibration strength (25–100%)**, **right-stick pointer sensitivity**, **analog stick deadzone**, **invert pointer Y**, **confine cursor in fullscreen (`ClipCursor`)**, **configurable F2 Fast-Forward speed (2× / 3× / 4× / Unlimited)**, and Windows cursor toggle.
 
 ### Mods & Textures
 Full Mod Manager: Dolphin texture packs (`mods\textures\`) **and `.otr` / `.o2r` / `.zip` archives** (`mods\`), one-click install, per-pack enable/disable, and PNG texture dumping (`mods\dump\`).
@@ -68,16 +74,16 @@ Full Mod Manager: Dolphin texture packs (`mods\textures\`) **and `.otr` / `.o2r`
 ### Saves & DS
 Dated zip backup, restore, Dolphin save import, plus **Gen 4 Nintendo DS Importer** (512 KB `.sav` / `.dsv` for Diamond, Pearl, Platinum, HeartGold, SoulSilver) with a **live Save Inspector** (game version, slot A/B, Trainer ID, party & box counts).
 
-### Wi-Fi LAN & Tools
-PC-to-PC UDP multiplayer (`--net`, displays local LAN IP, Host / 2nd Local Window / VPN presets), 15 s benchmark, built-in Log Viewer, Dark/Light themes, and FR/EN UI language toggle.
+### Wi-Fi LAN, Screenshots Gallery & Diagnostics
+PC-to-PC UDP multiplayer (`--net`, local LAN IP, Host / 2nd Local Window / VPN presets), **Screenshots Gallery** with live PNG preview and deletion, **System Doctor** (9 automated environment/disc/GPU/compiler checks), **Config Profile import/export**, **Shader Cache Manager**, 15 s benchmark, built-in Log Viewer, Dark/Light themes, and FR/EN UI language toggle.
 
 ## 6. In-game hotkeys
 
-- **F1** (or Back + Start): full live settings menu (`pbr-settings.cfg`)
-- **F2**: **2×** Fast-Forward
-- **F3**: cycle **Telemetry HUD** (Off → Compact → Full)
+- **F1** (or Back + Start): redesigned **7-tab live settings menu** (`pbr-settings.cfg`, 54 settings; `Tab` / `Q` / `E` switch tabs)
+- **F2**: configurable Fast-Forward (**2× / 3× / 4× / Unlimited**)
+- **F3**: cycle **Telemetry HUD** (Off → Compact → Full Telemetry + 60-frame graph)
 - **F11 / Alt+Enter**: borderless fullscreen
-- **F12**: instant PNG screenshot in `screenshots/`
+- **F12**: instant PNG screenshot in `screenshots/` (with toast confirmation)
 
 ## 7. Controls
 

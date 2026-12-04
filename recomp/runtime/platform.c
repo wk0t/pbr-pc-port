@@ -1,9 +1,11 @@
 /* Plateforme Windows : fenêtre, contexte OpenGL 3.3, clavier, présentation, capture d'écran. */
+#ifdef _WIN32
 #define _CRT_SECURE_NO_WARNINGS
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "glf.h"
+#include <mmsystem.h>
 #include "hle.h"
 #include "gx.h"
 #include "menu.h"
@@ -38,6 +40,46 @@ int platform_wheel_take(void) { int t = wheel_ticks; wheel_ticks = 0; return t; 
 /* Plein écran sans bordure (F11 ou Alt+Entrée). */
 static int fullscreen; static WINDOWPLACEMENT saved_place; static LONG saved_exstyle; static int have_saved_place;
 static volatile int g_monitor_hz = 60, g_swap_interval_ok, g_vsync_locked;
+
+/* Sélection multi-moniteurs native Windows (EnumDisplayMonitors) : monitor 0 = principal, 1..N = écrans détectés. */
+typedef struct { HMONITOR list[8]; int count; } MonEnum;
+static BOOL CALLBACK mon_enum_cb(HMONITOR hm, HDC dc, LPRECT rc, LPARAM lp) {
+    (void)dc; (void)rc;
+    MonEnum* me = (MonEnum*)lp;
+    if (me->count < 8) me->list[me->count++] = hm;
+    return TRUE;
+}
+static HMONITOR target_monitor(void) {
+    if (g_set.monitor > 0) {
+        MonEnum me; me.count = 0;
+        EnumDisplayMonitors(NULL, NULL, mon_enum_cb, (LPARAM)&me);
+        int idx = g_set.monitor - 1;
+        if (idx >= 0 && idx < me.count) return me.list[idx];
+    }
+    return hwnd ? MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) : MonitorFromPoint((POINT){0, 0}, MONITOR_DEFAULTTOPRIMARY);
+}
+static void update_clip_cursor(void) {
+    if (!hwnd) return;
+    if (g_set.clipcursor && fullscreen && !g_menu_open && GetForegroundWindow() == hwnd) {
+        RECT r;
+        if (GetWindowRect(hwnd, &r)) ClipCursor(&r);
+    } else {
+        ClipCursor(NULL);
+    }
+}
+static void apply_dark_titlebar(HWND h) {
+    /* Barre de titre sombre native Windows 10/11 (DwmSetWindowAttribute chargé dynamiquement : zéro dépendance statique). */
+    typedef HRESULT (WINAPI* PFN_DwmSet)(HWND, DWORD, LPCVOID, DWORD);
+    HMODULE dwm = LoadLibraryA("dwmapi.dll");
+    if (!dwm) return;
+    PFN_DwmSet fn = (PFN_DwmSet)(void*)GetProcAddress(dwm, "DwmSetWindowAttribute");
+    if (fn) {
+        BOOL dark = TRUE;
+        if (FAILED(fn(h, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof dark)))
+            fn(h, 19, &dark, sizeof dark);
+    }
+}
+
 static void update_monitor_hz(void) {
     if (!hwnd) return;
     MONITORINFOEXA mi; memset(&mi, 0, sizeof mi); mi.cbSize = sizeof mi;
@@ -74,7 +116,7 @@ static void toggle_fullscreen(void) {
         saved_place.length = sizeof saved_place;
         have_saved_place = GetWindowPlacement(hwnd, &saved_place) != 0;
         saved_exstyle = GetWindowLongA(hwnd, GWL_EXSTYLE);
-        if (GetMonitorInfoA(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mi)) {
+        if (GetMonitorInfoA(target_monitor(), &mi)) {
             int mw = mi.rcMonitor.right - mi.rcMonitor.left;
             int mh = mi.rcMonitor.bottom - mi.rcMonitor.top;
             SetWindowLongA(hwnd, GWL_STYLE, WS_POPUP | WS_VISIBLE);
@@ -93,16 +135,19 @@ static void toggle_fullscreen(void) {
         fullscreen = 0;
     }
     update_monitor_hz();
+    update_clip_cursor();
     g_vsync_locked = 0;
     g_set.fullscreen = fullscreen;   /* enregistré à la fermeture du menu ou au prochain changement de réglage */
 }
 
 int g_widescreen;   /* 1 = 16:9 (jeu informé par SCGetAspectRatio, image étirée à la présentation) */
 
-/* Rectangle de l'image du jeu dans une fenêtre w x h : 4:3 ou 16:9 selon g_widescreen, centré avec bandes noires. */
+/* Rectangle de l'image du jeu dans une fenêtre w x h : 4:3, 16:9, étiré, pixels entiers, 21:9 ou 4:3 forcé. */
 void platform_display_rect(int w, int h, int* x0, int* y0, int* dw, int* dh) {
     int num = g_widescreen ? 16 : 4, den = g_widescreen ? 9 : 3;
     if (g_set.aspect == 1) { *x0 = 0; *y0 = 0; *dw = w; *dh = h; return; }   /* étiré à toute la fenêtre */
+    if (g_set.aspect == 3) { num = 21; den = 9; }                            /* ultrawide 21:9 */
+    else if (g_set.aspect == 4) { num = 4; den = 3; }                        /* 4:3 forcé */
     *dw = w; *dh = w * den / num;
     if (*dh > h) { *dh = h; *dw = h * num / den; }
     if (g_set.aspect == 2) {   /* pixels entiers : plus grand multiple entier de l'image native (640x480, ou 854x480 en 16:9) qui tient */
@@ -154,9 +199,25 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_SIZE: if (LOWORD(l) > 0 && HIWORD(l) > 0) { win_w = LOWORD(l); win_h = HIWORD(l); } return 0;
     case WM_DISPLAYCHANGE: case WM_MOVE: update_monitor_hz(); return 0;
     case WM_KEYDOWN: case WM_SYSKEYDOWN:
-        if (w == VK_F11 || (w == VK_RETURN && (GetKeyState(VK_MENU) & 0x8000))) { if (!(l & 0x40000000)) { toggle_fullscreen(); settings_save(); } return 0; }   /* pas de répétition automatique */
-        if (w == VK_F2 && !(l & 0x40000000)) { g_fastfwd = !g_fastfwd; hle_log("[jeu] avance rapide 2x : %s\n", g_fastfwd ? "ON" : "OFF"); return 0; }
-        if (w == VK_F3 && !(l & 0x40000000)) { g_set.show_fps = (g_set.show_fps + 1) % 3; settings_save(); return 0; }
+        if (w == VK_F11 || (w == VK_RETURN && (GetKeyState(VK_MENU) & 0x8000))) { if (!(l & 0x40000000)) { toggle_fullscreen(); settings_save(); menu_toast(fullscreen ? "Plein écran activé" : "Mode fenêtré"); } return 0; }   /* pas de répétition automatique */
+        if (w == VK_F2 && !(l & 0x40000000)) {
+            g_fastfwd = !g_fastfwd;
+            char tb[64];
+            if (g_fastfwd) {
+                if (g_set.ffspeed == 0) snprintf(tb, sizeof tb, "Avance rapide : Illimitée");
+                else snprintf(tb, sizeof tb, "Avance rapide : %dx", g_set.ffspeed >= 2 ? g_set.ffspeed : 2);
+            } else snprintf(tb, sizeof tb, "Avance rapide désactivée");
+            hle_log("[jeu] %s\n", tb);
+            menu_toast(tb);
+            return 0;
+        }
+        if (w == VK_F3 && !(l & 0x40000000)) {
+            g_set.show_fps = (g_set.show_fps + 1) % 3;
+            settings_save();
+            static const char* const fm[3] = { "HUD masqué", "HUD compact activé", "Télémétrie complète + graphe" };
+            menu_toast(fm[g_set.show_fps]);
+            return 0;
+        }
         if (w == VK_F12 && !(l & 0x40000000)) { platform_request_screenshot(); return 0; }
         if (w < 256) platform_keys[w] = 1;
         if (w == VK_F4 && (GetKeyState(VK_MENU) & 0x8000)) sched_quit();
@@ -183,7 +244,11 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     }
     case WM_SETCURSOR: if (LOWORD(l) == HTCLIENT && !g_menu_open && !g_set.oscursor) { SetCursor(NULL); return TRUE; } break;   /* le jeu dessine son propre curseur (Poké Ball) */
-    case WM_ACTIVATEAPP: g_bg_paused = !w && g_set.bgpause; return 0;   /* pause hors de la fenêtre (réglage) */   /* le jeu dessine son propre curseur (Poké Ball) */
+    case WM_ACTIVATEAPP:
+        g_bg_paused = !w && g_set.bgpause;
+        g_bg_muted = !w && g_set.bgmute;
+        update_clip_cursor();
+        return 0;
     case WM_LBUTTONDOWN: platform_keys[1] = 1; platform_latch[1] = 1; SetCapture(h); return 0;
     case WM_LBUTTONUP: platform_keys[1] = 0; if (!platform_keys[2] && !platform_keys[4]) ReleaseCapture(); return 0;
     case WM_RBUTTONDOWN: platform_keys[2] = 1; platform_latch[2] = 1; SetCapture(h); return 0;
@@ -203,6 +268,9 @@ int platform_init(void) {
         PFN_SetDpiCtx fn = u32 ? (PFN_SetDpiCtx)(void*)GetProcAddress(u32, "SetProcessDpiAwarenessContext") : NULL;
         if (!fn || !fn((HANDLE)(intptr_t)-4)) SetProcessDPIAware();
     }
+    /* Résolution d'horloge 1 ms (WinMM) + empêche la mise en veille pendant le jeu à la manette. */
+    timeBeginPeriod(1);
+    if (g_show_window) SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED);
     WNDCLASSA wc = {0};
     wc.lpfnWndProc = wndproc; wc.hInstance = GetModuleHandleA(NULL); wc.lpszClassName = "PBRRecomp";
     wc.hCursor = LoadCursor(NULL, IDC_ARROW);
@@ -213,9 +281,19 @@ int platform_init(void) {
     RegisterClassA(&wc);
     RECT r = { 0, 0, win_w, win_h };
     AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
+    int wx = CW_USEDEFAULT, wy = CW_USEDEFAULT;
+    if (g_set.monitor > 0) {
+        MONITORINFO mi; memset(&mi, 0, sizeof mi); mi.cbSize = sizeof mi;
+        if (GetMonitorInfoA(target_monitor(), &mi)) {
+            int ww = r.right - r.left, wh = r.bottom - r.top;
+            wx = mi.rcWork.left + ((mi.rcWork.right - mi.rcWork.left) - ww) / 2;
+            wy = mi.rcWork.top + ((mi.rcWork.bottom - mi.rcWork.top) - wh) / 2;
+        }
+    }
     hwnd = CreateWindowA("PBRRecomp", "Pokemon Battle Revolution - portage natif", WS_OVERLAPPEDWINDOW | (g_show_window ? WS_VISIBLE : 0),
-                         CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, NULL, NULL, wc.hInstance, NULL);
+                         wx, wy, r.right - r.left, r.bottom - r.top, NULL, NULL, wc.hInstance, NULL);
     if (!hwnd) return -1;
+    apply_dark_titlebar(hwnd);
     if (wc.hIcon) { const char* ip = getenv("PBR_ICON"); HICON sm = (HICON)LoadImageA(NULL, ip ? ip : "launcher\\assets\\pbr.ico", IMAGE_ICON, 16, 16, LR_LOADFROMFILE);
                     SendMessageA(hwnd, WM_SETICON, ICON_BIG, (LPARAM)wc.hIcon); if (sm) SendMessageA(hwnd, WM_SETICON, ICON_SMALL, (LPARAM)sm); }
     hdc = GetDC(hwnd);
@@ -253,6 +331,11 @@ unsigned platform_presented_count(void) { static int last; unsigned d = (unsigne
 
 void platform_poll(void) {
     if (req_fs >= 0) { int want = req_fs; req_fs = -1; if (want != fullscreen) toggle_fullscreen(); }
+    static int prev_clip = -1, prev_menu = -1;
+    if (prev_clip != g_set.clipcursor || prev_menu != (int)g_menu_open) {
+        prev_clip = g_set.clipcursor; prev_menu = (int)g_menu_open;
+        update_clip_cursor();
+    }
     MSG msg;
     while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE)) { TranslateMessage(&msg); DispatchMessageA(&msg); }
 }
@@ -297,10 +380,13 @@ static void save_screenshot_png(int w, int h) {
     char p[128];
     snprintf(p, sizeof p, "screenshots\\pbr-%04u%02u%02u-%02u%02u%02u-%02u.png",
              st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, ++shot_n % 100);
-    if (mods_save_png(p, px, w, h)) hle_log("[plateforme] capture PNG ecrite : %s (%dx%d)\n", p, w, h);
-    else {
+    if (mods_save_png(p, px, w, h)) {
+        hle_log("[plateforme] capture PNG ecrite : %s (%dx%d)\n", p, w, h);
+        menu_toast("Capture enregistrée (screenshots/)");
+    } else {
         snprintf(p, sizeof p, "capture-%04u.bmp", shot_n);
         save_bmp(p, w, h);
+        menu_toast("Capture BMP enregistrée");
     }
     free(px);
 }
@@ -399,3 +485,4 @@ void platform_present(void) {
         prev_swap = t_after;
     }
 }
+#endif /* _WIN32 */

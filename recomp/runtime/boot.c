@@ -1,8 +1,14 @@
 /* Chargeur : image DOL -> mémoire Wii, données basses de l'OS, puis __start dans le thread principal. */
 #define _CRT_SECURE_NO_WARNINGS
+#ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <shellapi.h>
+#else
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+#include "pal.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -10,6 +16,7 @@
 #include "gx.h"
 #include "menu.h"
 
+#ifdef _WIN32
 /* Conversions UTF-8 -> UTF-16 avec repli CP_ACP pour ouvrir les fichiers dans tout dossier Windows (accents, CJK, cyrillique...). */
 static int pbr_to_wide(const char* s, wchar_t* out, int cap) {
     if (!s || !out || cap <= 0) return 0;
@@ -61,6 +68,20 @@ static void get_utf8_argv(int* argc_io, char*** argv_io) {
     *argc_io = wargc;
     *argv_io = uargv;
 }
+#else
+FILE* pbr_fopen(const char* path, const char* mode) { return fopen(path, mode); }
+int pbr_mkdir(const char* path) { return mkdir(path, 0755) == 0; }
+int pbr_file_info(const char* path, int* is_dir, uint32_t* size_low) {
+    struct stat st;
+    if (stat(path, &st) != 0) return 0;
+    if (is_dir) *is_dir = S_ISDIR(st.st_mode) ? 1 : 0;
+    if (size_low) *size_low = (uint32_t)st.st_size;
+    return 1;
+}
+int pbr_remove_file(const char* path) { return unlink(path) == 0; }
+int pbr_remove_dir(const char* path) { return rmdir(path) == 0; }
+static void get_utf8_argv(int* argc_io, char*** argv_io) { (void)argc_io; (void)argv_io; }
+#endif
 
 int ppc_rt_init(void);
 void input_set_script(const char* spec);
@@ -154,7 +175,7 @@ void ppc_vmcall(uint32_t job, uint32_t type, uint32_t id) {
 void ppc_vmres(uint32_t job, uint32_t r3) {
     if (vmc_on()) hle_log("[res]  ret=%u val=%04X/%08X\n", r3, rd16(job + 0x1C), rd32(job + 0x20));
 }
-#ifdef PPC_TRACE
+#if defined(PPC_TRACE) && defined(_WIN32)
 #include <windows.h>
 uint32_t ppc_trace_ring[1024], ppc_trace_lr[1024];
 void ppc_trace_dump(void);
@@ -296,6 +317,7 @@ static LONG WINAPI crash_handler(EXCEPTION_POINTERS* e) {
 
 /* --hostprof fichier : échantillonne l'adresse d'instruction hôte du fil principal (1 ms) et écrit l'histogramme « adresse relative au module,
  * échantillons » toutes les 5 s (résolution des symboles hors ligne avec nm). Disponible dans toutes les versions. */
+#ifdef _WIN32
 #include <windows.h>
 /* Chien de garde (toujours actif hors --det) : si le jeu ne lit plus les manettes pendant 5 s alors qu'il n'est pas en pause, le journal
  * reçoit l'état des threads du jeu (pile d'appels invitée) et l'adresse hôte où se trouvent le fil CPU et le fil GP, puis recommence
@@ -352,24 +374,36 @@ static DWORD WINAPI hostprof(LPVOID p) {
     }
     return 0;
 }
+#endif /* _WIN32 */
 
 /* Erreur bloquante au démarrage : journal + boîte de dialogue (sauf essais sans fenêtre), pour que l'utilisateur sache quoi faire
  * au lieu d'un jeu qui se ferme sans rien dire. Le lanceur reconnaît aussi les codes de sortie (2 : disque, 3 : OpenGL). */
 static void fatal_box(const wchar_t* title, const wchar_t* text, const char* logline) {
     fprintf(stderr, "%s\n", logline); fflush(stderr);
+#ifdef _WIN32
     if (g_show_window) MessageBoxW(NULL, text, title, MB_OK | MB_ICONERROR);
+#else
+    (void)title; (void)text;
+#endif
 }
 
+#ifdef __ANDROID__
+#include <SDL_main.h>
+int SDL_main(int argc, char** argv) {
+#else
 int main(int argc, char** argv) {
+#endif
     get_utf8_argv(&argc, &argv);
-#ifdef PPC_TRACE
+#if defined(PPC_TRACE) && defined(_WIN32)
     AddVectoredExceptionHandler(1, crash_handler);
 #endif
-    if (argc > 1 && !strcmp(argv[1], "--padlist")) { extern void input_padlist(void); input_padlist(); return 0; }   /* liste les manettes (XInput + DirectInput) et quitte */
+    if (argc > 1 && !strcmp(argv[1], "--padlist")) { extern void input_padlist(void); input_padlist(); return 0; }
+#ifdef _WIN32
     for (int i = 1; i + 1 < argc; i++) if (!strcmp(argv[i], "--hostprof")) {
         hp_path = argv[i + 1]; DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &hp_thread, 0, FALSE, DUPLICATE_SAME_ACCESS);
         CreateThread(NULL, 0, hostprof, NULL, 0, NULL);
     }
+#endif
     {   /* pbr-settings.cfg (écrit par le menu en jeu et par le lanceur) ; les options de la ligne de commande ci-dessous le surchargent */
         extern void settings_load(void); extern void settings_apply_startup(void); extern void gxr_set_quality(int, int); extern int g_start_fullscreen; extern Settings g_set;
         int use_cfg = getenv("PBR_NOSETTINGS") == NULL;   /* essais automatiques (--det, --hidden) : jamais de reglages utilisateur, pour des resultats reproductibles */
@@ -378,8 +412,13 @@ int main(int argc, char** argv) {
         g_cfg_scale = g_set.scale; g_cfg_aniso = g_set.aniso; gxr_set_quality(g_cfg_scale, g_cfg_aniso); g_start_fullscreen = g_set.fullscreen; settings_apply_startup();
         g_widescreen = g_set.widescreen;
     }
+#ifdef _WIN32
     const char* dol = "research\\extracted\\RPBP01\\sys\\main.dol";
     g_files_root = "research\\extracted\\RPBP01\\files";
+#else
+    const char* dol = "research/extracted/RPBP01/sys/main.dol";
+    g_files_root = "research/extracted/RPBP01/files";
+#endif
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--dol") && i + 1 < argc) dol = argv[++i];
         else if (!strcmp(argv[i], "--files") && i + 1 < argc) g_files_root = argv[++i];
@@ -396,7 +435,7 @@ int main(int argc, char** argv) {
         else if (!strcmp(argv[i], "--hostprof") && i + 1 < argc) i++;
         else if (!strcmp(argv[i], "--auto") && i + 1 < argc) { extern void input_set_auto(const char*); input_set_auto(argv[++i]); }
         else if (!strcmp(argv[i], "--det")) { extern int g_det; g_det = 1; }
-        else if (!strcmp(argv[i], "--upscale") && i + 1 < argc) { extern void gxr_set_upscale(int, int); int u = atoi(argv[++i]); g_set.upscale = u < 0 ? 0 : u > 5 ? 5 : u; gxr_set_upscale(g_set.upscale, g_set.sharp); }   /* 1 FSR1, 2 NIS, 3 CAS, 4 SGSR, 5 TSR */
+        else if (!strcmp(argv[i], "--upscale") && i + 1 < argc) { extern void gxr_set_upscale(int, int); int u = atoi(argv[++i]); g_set.upscale = u < 0 ? 0 : u > 6 ? 6 : u; gxr_set_upscale(g_set.upscale, g_set.sharp); }   /* 1 FSR1, 2 NIS, 3 CAS, 4 SGSR, 5 TSR, 6 Lanczos-3 */
         else if (!strcmp(argv[i], "--sharp") && i + 1 < argc) { extern void gxr_set_upscale(int, int); g_set.sharp = atoi(argv[++i]); gxr_set_upscale(g_set.upscale, g_set.sharp); }
         else if (!strcmp(argv[i], "--scale") && i + 1 < argc) { extern void gxr_set_quality(int, int); extern int g_cfg_aniso; g_cfg_scale = atoi(argv[++i]); g_set.scale = g_cfg_scale; gxr_set_quality(g_cfg_scale, g_cfg_aniso); }
         else if (!strcmp(argv[i], "--aniso") && i + 1 < argc) { extern void gxr_set_quality(int, int); g_cfg_aniso = atoi(argv[++i]); g_set.aniso = g_cfg_aniso; gxr_set_quality(g_cfg_scale, g_cfg_aniso); }
@@ -405,9 +444,32 @@ int main(int argc, char** argv) {
         else if (!strcmp(argv[i], "--fpscap") && i + 1 < argc) { int f = atoi(argv[++i]); g_set.fpscap = (f == -1 || f == 0 || f == 60 || f == 90 || f == 120 || f == 144 || f == 165 || f == 240) ? f : 60; }
         else if (!strcmp(argv[i], "--framegen") && i + 1 < argc) { int g = atoi(argv[++i]); g_set.framegen = g < 0 ? 0 : g > 2 ? 2 : g; }
         else if (!strcmp(argv[i], "--ssao") && i + 1 < argc) { int s = atoi(argv[++i]); g_set.ssao = s < 0 ? 0 : s > 2 ? 2 : s; }
+        else if (!strcmp(argv[i], "--bloom") && i + 1 < argc) { int b2 = atoi(argv[++i]); g_set.bloom = b2 < 0 ? 0 : b2 > 2 ? 2 : b2; }
         else if (!strcmp(argv[i], "--tonemap") && i + 1 < argc) { int t = atoi(argv[++i]); g_set.tonemap = t < 0 ? 0 : t > 3 ? 3 : t; }
         else if (!strcmp(argv[i], "--vibrance") && i + 1 < argc) { int v = atoi(argv[++i]); g_set.vibrance = v < 0 ? 0 : v > 200 ? 200 : v; }
         else if (!strcmp(argv[i], "--crt") && i + 1 < argc) { int c2 = atoi(argv[++i]); g_set.crt = c2 < 0 ? 0 : c2 > 2 ? 2 : c2; }
+        else if (!strcmp(argv[i], "--overscan") && i + 1 < argc) { int v = atoi(argv[++i]); g_set.overscan = v < 0 ? 0 : v > 8 ? 8 : v; }
+        else if (!strcmp(argv[i], "--texfilter") && i + 1 < argc) { int v = atoi(argv[++i]); g_set.texfilter = v < 0 ? 0 : v > 2 ? 2 : v; }
+        else if (!strcmp(argv[i], "--lodbias") && i + 1 < argc) { int v = atoi(argv[++i]); g_set.lodbias = v < -8 ? -8 : v > 8 ? 8 : v; }
+        else if (!strcmp(argv[i], "--deband")) g_set.deband = 1;
+        else if (!strcmp(argv[i], "--colorblind") && i + 1 < argc) { int v = atoi(argv[++i]); g_set.colorblind = v < 0 ? 0 : v > 3 ? 3 : v; }
+        else if (!strcmp(argv[i], "--vignette") && i + 1 < argc) { int v = atoi(argv[++i]); g_set.vignette = v < 0 ? 0 : v > 100 ? 100 : v; }
+        else if (!strcmp(argv[i], "--grain") && i + 1 < argc) { int v = atoi(argv[++i]); g_set.grain = v < 0 ? 0 : v > 100 ? 100 : v; }
+        else if (!strcmp(argv[i], "--aspect") && i + 1 < argc) { int v = atoi(argv[++i]); g_set.aspect = v < 0 ? 0 : v > 4 ? 4 : v; }
+        else if (!strcmp(argv[i], "--monitor") && i + 1 < argc) { int v = atoi(argv[++i]); g_set.monitor = v < 0 ? 0 : v > 8 ? 8 : v; }
+        else if (!strcmp(argv[i], "--clipcursor")) g_set.clipcursor = 1;
+        else if (!strcmp(argv[i], "--hud-pos") && i + 1 < argc) { int v = atoi(argv[++i]); g_set.hud_pos = v < 0 ? 0 : v > 3 ? 3 : v; }
+        else if (!strcmp(argv[i], "--fps") && i + 1 < argc) { int v = atoi(argv[++i]); g_set.show_fps = v < 0 ? 0 : v > 2 ? 2 : v; }
+        else if (!strcmp(argv[i], "--ffspeed") && i + 1 < argc) { int v = atoi(argv[++i]); g_set.ffspeed = (v == 0 || (v >= 2 && v <= 4)) ? v : 2; }
+        else if (!strcmp(argv[i], "--bgmute")) g_set.bgmute = 1;
+        else if (!strcmp(argv[i], "--lowlat")) g_set.lowlat = 1;
+        else if (!strcmp(argv[i], "--audiobuf") && i + 1 < argc) { int v = atoi(argv[++i]); g_set.audiobuf = v < 0 ? 0 : v > 2 ? 2 : v; }
+        else if (!strcmp(argv[i], "--stereowidth") && i + 1 < argc) { int v = atoi(argv[++i]); g_set.stereowidth = v < 0 ? 0 : v > 200 ? 200 : v; }
+        else if (!strcmp(argv[i], "--no-limiter")) g_set.limiter = 0;
+        else if (!strcmp(argv[i], "--ptrsens") && i + 1 < argc) { int v = atoi(argv[++i]); g_set.ptrsens = v < 50 ? 50 : v > 200 ? 200 : v; }
+        else if (!strcmp(argv[i], "--deadzone") && i + 1 < argc) { int v = atoi(argv[++i]); g_set.deadzone = v < 5 ? 5 : v > 40 ? 40 : v; }
+        else if (!strcmp(argv[i], "--rumble-str") && i + 1 < argc) { int v = atoi(argv[++i]); g_set.rumble_str = (v == 25 || v == 50 || v == 75 || v == 100) ? v : 100; }
+        else if (!strcmp(argv[i], "--invy")) g_set.invy = 1;
         else if (!strcmp(argv[i], "--no-rumble")) g_set.rumble = 0;
         else if (!strcmp(argv[i], "--window") && i + 2 < argc) { extern void platform_set_window(int, int); platform_set_window(atoi(argv[i + 1]), atoi(argv[i + 2])); i += 2; }
         else if (!strcmp(argv[i], "--fullscreen")) { extern int g_start_fullscreen; g_start_fullscreen = 1; }
@@ -422,7 +484,7 @@ int main(int argc, char** argv) {
         else if (!strcmp(argv[i], "--net-port") && i + 1 < argc) { extern int g_net_port; g_net_port = atoi(argv[++i]); }
         else if (!strcmp(argv[i], "--net-peer") && i + 1 < argc) { extern const char* g_net_peer; g_net_peer = argv[++i]; }
         else if (!strcmp(argv[i], "--ds-save") && i + 1 < argc) { extern const char* g_ds_save_path; g_ds_save_path = argv[++i]; }
-#ifdef PPC_TRACE
+#if defined(PPC_TRACE) && defined(_WIN32)
         else if (!strcmp(argv[i], "--profile")) { prof_run = 1; CreateThread(NULL, 0, sampler, NULL, 0, NULL); }
         else if (!strcmp(argv[i], "--watchdog") && i + 1 < argc) CreateThread(NULL, 0, watchdog, (LPVOID)(intptr_t)atoi(argv[++i]), 0, NULL);
 #endif
@@ -431,7 +493,11 @@ int main(int argc, char** argv) {
     {   /* essais --det : NAND séparée (sans la sauvegarde du joueur), sauf --nand explicite ; les scénarios partent d'une nouvelle partie */
         extern int g_det; int has_nand = 0;
         for (int i = 1; i < argc; i++) if (!strcmp(argv[i], "--nand")) has_nand = 1;
+#ifdef _WIN32
         if (g_det && !has_nand) g_nand_root = "build\\recomp\\nand_det";
+#else
+        if (g_det && !has_nand) g_nand_root = "build/recomp/nand_det";
+#endif
     }
     {   /* réglages de la console Wii, lus par le jeu au démarrage ; en --det la base de temps reste déterministe */
         extern int g_sys_language, g_sys_soundmode, g_det; extern void ppc_set_clock(long long);
@@ -441,7 +507,9 @@ int main(int argc, char** argv) {
                 (unsigned long long)(ppc_timebase() / 60750000ULL));
     }
     if (ppc_rt_init()) { fprintf(stderr, "memoire Wii indisponible\n"); return 2; }
+#ifdef _WIN32
     { extern int g_det; if (!g_det && !getenv("PBR_NOWATCHDOG")) { DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &wd_cpu, 0, FALSE, DUPLICATE_SAME_ACCESS); CreateThread(NULL, 0, watchdog_main, NULL, 0, NULL); } }
+#endif
     uint32_t entry;
     if (load_dol(dol, &entry)) {
         fatal_box(L"Pokémon Battle Revolution — disque introuvable",
@@ -463,6 +531,18 @@ int main(int argc, char** argv) {
         return 3;
     }
     { extern int g_det; const char* e = getenv("PBR_GXTHREAD"); int want = e ? atoi(e) : !g_det; if (want) gp_start(); }   /* fil GP : actif par défaut, sauf en mode déterministe (--det) ou PBR_GXTHREAD=0 */
+#ifdef _WIN32
+    {   /* MMCSS Windows « Games » sur le fil CPU principal (chargement dynamique avrt.dll). */
+        extern int g_det;
+        if (!g_det) {
+            typedef HANDLE (WINAPI* PFN_AvSetMm)(LPCWSTR, LPDWORD);
+            HMODULE av = LoadLibraryA("avrt.dll");
+            PFN_AvSetMm fn = av ? (PFN_AvSetMm)(void*)GetProcAddress(av, "AvSetMmThreadCharacteristicsW") : NULL;
+            DWORD tidx = 0;
+            if (fn) fn(L"Games", &tidx);
+        }
+    }
+#endif
     hle_log("[boot] DOL charge, entree %08X, arene MEM1 basse %08X\n", entry, g_arena_lo);
     sched_run(entry, 0x805147D8u, 0x80500000u);
     hle_log("[boot] fin du planificateur\n");

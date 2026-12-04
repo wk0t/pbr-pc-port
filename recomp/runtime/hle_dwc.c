@@ -2,10 +2,30 @@
  * (découverte LAN en broadcast + boucle locale multi-instances 127.0.0.1 + pair distant --net-peer IP[:PORT]).
  * Actif uniquement sous --net ou PBR_NET=1 ; sans cela, NetConnTest échoue (-0x4C) comme sur une Wii hors ligne. */
 #define _CRT_SECURE_NO_WARNINGS
+#ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
+typedef SOCKET pbr_sock_t;
+#define PBR_BAD_SOCK INVALID_SOCKET
+#define pbr_close_sock closesocket
+typedef int pbr_socklen_t;
+#else
+#include <sys/types.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include <netdb.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <errno.h>
+typedef int pbr_sock_t;
+#define PBR_BAD_SOCK (-1)
+#define pbr_close_sock close
+typedef socklen_t pbr_socklen_t;
+#endif
+#include "pal.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -71,7 +91,7 @@ typedef struct {
     uint8_t  my_aid;
     uint8_t  peer_aid;
 
-    SOCKET   sock;
+    pbr_sock_t sock;
     int      base_port;
     int      bound_port;
     uint64_t session_id;
@@ -117,8 +137,10 @@ typedef struct {
     int      status_len;
 } dwc_ctx_t;
 
-static dwc_ctx_t g_dwc = { .sock = INVALID_SOCKET };
+static dwc_ctx_t g_dwc = { .sock = PBR_BAD_SOCK };
+#ifdef _WIN32
 static int g_wsa_ready;
+#endif
 
 /* Appelle un rappel guest sur le thread courant en préservant les registres volatiles de l'appelant HLE. */
 static uint32_t dwc_call_guest(ppc_ctx* c, uint32_t fn, int nargs,
@@ -186,7 +208,7 @@ static void dwc_parse_peer_cfg(void) {
     hints.ai_socktype = SOCK_DGRAM;
     if (getaddrinfo(host, NULL, &hints, &res) == 0 && res) {
         memcpy(&g_dwc.cfg_peer_addr, res->ai_addr, sizeof(struct sockaddr_in));
-        g_dwc.cfg_peer_addr.sin_port = htons((u_short)port);
+        g_dwc.cfg_peer_addr.sin_port = htons((uint16_t)port);
         g_dwc.have_peer_cfg = 1;
         char ipbuf[32];
         strncpy(ipbuf, inet_ntoa(g_dwc.cfg_peer_addr.sin_addr), sizeof ipbuf - 1);
@@ -199,6 +221,7 @@ static void dwc_parse_peer_cfg(void) {
 }
 
 static int dwc_open_socket(void) {
+#ifdef _WIN32
     if (!g_wsa_ready) {
         WSADATA wsa;
         if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
@@ -207,22 +230,28 @@ static int dwc_open_socket(void) {
         }
         g_wsa_ready = 1;
     }
-    if (g_dwc.sock != INVALID_SOCKET) return 1;
+#endif
+    if (g_dwc.sock != PBR_BAD_SOCK) return 1;
 
     const char* pe = getenv("PBR_NET_PORT");
     int base = (pe && atoi(pe) > 0) ? atoi(pe) : g_net_port;
     if (base < 1024 || base > 65000) base = 27900;
     g_dwc.base_port = base;
 
-    SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-    if (s == INVALID_SOCKET) {
-        hle_log("[dwc] socket() echoue (%d)\n", WSAGetLastError());
+    pbr_sock_t s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (s == PBR_BAD_SOCK) {
+        hle_log("[dwc] socket() echoue\n");
         return 0;
     }
-    BOOL bcast = TRUE;
+    int bcast = 1;
     setsockopt(s, SOL_SOCKET, SO_BROADCAST, (const char*)&bcast, sizeof bcast);
+#ifdef _WIN32
     u_long nb = 1;
     ioctlsocket(s, FIONBIO, &nb);
+#else
+    int fl = fcntl(s, F_GETFL, 0);
+    if (fl >= 0) fcntl(s, F_SETFL, fl | O_NONBLOCK);
+#endif
 
     int bound = 0;
     for (int off = 0; off < DWC_PORT_SPAN; off++) {
@@ -230,7 +259,7 @@ static int dwc_open_socket(void) {
         memset(&sa, 0, sizeof sa);
         sa.sin_family = AF_INET;
         sa.sin_addr.s_addr = htonl(INADDR_ANY);
-        sa.sin_port = htons((u_short)(base + off));
+        sa.sin_port = htons((uint16_t)(base + off));
         if (bind(s, (struct sockaddr*)&sa, sizeof sa) == 0) {
             g_dwc.bound_port = base + off;
             bound = 1;
@@ -239,7 +268,7 @@ static int dwc_open_socket(void) {
     }
     if (!bound) {
         hle_log("[dwc] impossible de lier un port UDP dans %d..%d\n", base, base + DWC_PORT_SPAN - 1);
-        closesocket(s);
+        pbr_close_sock(s);
         return 0;
     }
     g_dwc.sock = s;
@@ -250,9 +279,9 @@ static int dwc_open_socket(void) {
 }
 
 static void dwc_close_socket(void) {
-    if (g_dwc.sock != INVALID_SOCKET) {
-        closesocket(g_dwc.sock);
-        g_dwc.sock = INVALID_SOCKET;
+    if (g_dwc.sock != PBR_BAD_SOCK) {
+        pbr_close_sock(g_dwc.sock);
+        g_dwc.sock = PBR_BAD_SOCK;
     }
 }
 
@@ -271,7 +300,7 @@ static void dwc_fill_hdr(dwc_hdr_t* h, uint8_t type, uint16_t data_len) {
 }
 
 static void dwc_send_pkt(const struct sockaddr_in* dst, uint8_t type, const void* payload, uint16_t len, uint32_t ts_override) {
-    if (g_dwc.sock == INVALID_SOCKET || !dst) return;
+    if (g_dwc.sock == PBR_BAD_SOCK || !dst) return;
     uint8_t buf[sizeof(dwc_hdr_t) + DWC_MAX_DATA];
     if (len > DWC_MAX_DATA) len = DWC_MAX_DATA;
     dwc_hdr_t h;
@@ -283,7 +312,7 @@ static void dwc_send_pkt(const struct sockaddr_in* dst, uint8_t type, const void
 }
 
 static void dwc_broadcast_hello(void) {
-    if (g_dwc.sock == INVALID_SOCKET) return;
+    if (g_dwc.sock == PBR_BAD_SOCK) return;
     /* 1. Pair direct configuré (--net-peer IP[:PORT]) */
     if (g_dwc.have_peer_cfg) {
         dwc_send_pkt(&g_dwc.cfg_peer_addr, PKT_HELLO, NULL, 0, 0);
@@ -296,7 +325,7 @@ static void dwc_broadcast_hello(void) {
     for (int off = 0; off < DWC_PORT_SPAN; off++) {
         int port = g_dwc.base_port + off;
         if (port == g_dwc.bound_port) continue;
-        lo.sin_port = htons((u_short)port);
+        lo.sin_port = htons((uint16_t)port);
         dwc_send_pkt(&lo, PKT_HELLO, NULL, 0, 0);
     }
     /* 3. Diffusion LAN 255.255.255.255 (autres PC sur le réseau local) */
@@ -305,7 +334,7 @@ static void dwc_broadcast_hello(void) {
     bc.sin_family = AF_INET;
     bc.sin_addr.s_addr = htonl(INADDR_BROADCAST);
     for (int off = 0; off < 4; off++) {
-        bc.sin_port = htons((u_short)(g_dwc.base_port + off));
+        bc.sin_port = htons((uint16_t)(g_dwc.base_port + off));
         dwc_send_pkt(&bc, PKT_HELLO, NULL, 0, 0);
     }
 }
@@ -340,7 +369,7 @@ static int dwc_keys_compatible(const dwc_hdr_t* h) {
 }
 
 static void dwc_poll_udp(ppc_ctx* c) {
-    if (g_dwc.sock == INVALID_SOCKET) return;
+    if (g_dwc.sock == PBR_BAD_SOCK) return;
     uint64_t now = host_now_us();
 
     if (g_dwc.state == DWC_ST_MATCHING && now - g_dwc.last_beacon_us >= 150000) {
@@ -369,8 +398,8 @@ static void dwc_poll_udp(ppc_ctx* c) {
     uint8_t buf[sizeof(dwc_hdr_t) + DWC_MAX_DATA];
     for (int iter = 0; iter < 64; iter++) {
         struct sockaddr_in from;
-        int flen = sizeof from;
-        int n = recvfrom(g_dwc.sock, (char*)buf, (int)sizeof buf, 0, (struct sockaddr*)&from, &flen);
+        pbr_socklen_t flen = (pbr_socklen_t)sizeof from;
+        int n = (int)recvfrom(g_dwc.sock, (char*)buf, (int)sizeof buf, 0, (struct sockaddr*)&from, &flen);
         if (n < (int)sizeof(dwc_hdr_t)) break;
 
         dwc_hdr_t h;
@@ -476,11 +505,15 @@ static void dwc_poll_udp(ppc_ctx* c) {
 HLE(DWC_InitFriendsMatch) {
     dwc_close_socket();
     memset(&g_dwc, 0, sizeof g_dwc);
-    g_dwc.sock = INVALID_SOCKET;
+    g_dwc.sock = PBR_BAD_SOCK;
     g_dwc.inited = 1;
     g_dwc.state = DWC_ST_INIT;
 
-    uint64_t seed = ((uint64_t)GetCurrentProcessId() << 32) ^ (uint64_t)GetTickCount64() ^ __builtin_ia32_rdtsc();
+#ifdef _WIN32
+    uint64_t seed = ((uint64_t)GetCurrentProcessId() << 32) ^ (uint64_t)GetTickCount64() ^ pbr_rdtsc();
+#else
+    uint64_t seed = ((uint64_t)getpid() << 32) ^ host_now_us() ^ pbr_rdtsc();
+#endif
     seed ^= seed >> 33; seed *= 0xff51afd7ed558ccduLL; seed ^= seed >> 33;
     if (!seed) seed = 0x5042525700000001uLL;
     g_dwc.session_id = seed;

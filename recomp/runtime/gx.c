@@ -1,6 +1,6 @@
 /* Interpréteur du flux de commandes GP du GameCube/Wii : décodage exact, rendu délégué à gx_render.c. */
 #define _CRT_SECURE_NO_WARNINGS
-#include <windows.h>
+#include "pal.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -97,7 +97,7 @@ void gx_poll_irqs(void) {
 static void raise_irq(uint32_t handler, uint32_t status_bit) {
     if (gp_active()) {
         uint32_t h = iq_head;
-        while (h - __atomic_load_n(&iq_tail, __ATOMIC_ACQUIRE) >= IRQQ_N) Sleep(0);
+        while (h - __atomic_load_n(&iq_tail, __ATOMIC_ACQUIRE) >= IRQQ_N) pbr_yield();
         irqq[h % IRQQ_N].h = handler; irqq[h % IRQQ_N].bit = status_bit;
         __atomic_store_n(&iq_head, h + 1, __ATOMIC_RELEASE);
         sched_wake_idle();
@@ -110,16 +110,19 @@ static inline void bp_write(uint32_t word) {
     if (gx.bp[reg] != val) gx.bp_ver++;
     gx.bp[reg] = val;
     gx.bp_cnt[reg]++;
-    switch (reg) {
-    case 0x45:                          /* SetDrawDone */
-        if ((val & 0xFF) == 2) { extern unsigned g_drawdone_n; g_drawdone_n++; raise_irq(PE_FINISH_HANDLER, 0x8); }
-        break;
-    case 0x47: wr16(0xCC00100Eu, val & 0xFFFF); break;                                 /* token */
-    case 0x48: wr16(0xCC00100Eu, val & 0xFFFF); raise_irq(PE_TOKEN_HANDLER, 0x4); break;
-    case 0x52: gx.copies++; break;
-    default: break;
+    if (__builtin_expect(reg == 0x45u || reg == 0x47u || reg == 0x48u || reg == 0x52u, 0)) {
+        switch (reg) {
+        case 0x45:                          /* SetDrawDone */
+            if ((val & 0xFF) == 2) { extern unsigned g_drawdone_n; g_drawdone_n++; raise_irq(PE_FINISH_HANDLER, 0x8); }
+            break;
+        case 0x47: wr16(0xCC00100Eu, val & 0xFFFF); break;                                 /* token */
+        case 0x48: wr16(0xCC00100Eu, val & 0xFFFF); raise_irq(PE_TOKEN_HANDLER, 0x4); break;
+        case 0x52: gx.copies++; break;
+        default: break;
+        }
     }
-    gxr_bp(reg, val);
+    if (__builtin_expect((reg >= 0xE0u && reg <= 0xE7u) || reg == 0x52u || reg == 0x65u || reg == 0x66u, 0))
+        gxr_bp(reg, val);
 }
 
 typedef struct { char t; int depth; uint32_t a, b, c; } hist_t;
@@ -156,10 +159,36 @@ static inline void xf_indexed(int array, uint32_t word) {
     gx.xf_writes += len;
 }
 
-static long parse_one(const uint8_t* p, size_t avail, int depth);
+static inline long parse_one(const uint8_t* p, size_t avail, int depth);
 static void raw_dump(void);
 
 static uint32_t dbg_dl_addr, dbg_dl_size, dbg_dl_off;
+static uint8_t prev_cmd; static long prev_size; static int last_prim, last_vat, last_vsize; static uint32_t last_count;
+
+static __attribute__((noinline, cold)) long gx_unknown_cmd(const uint8_t* p, size_t avail, int depth, uint8_t cmd) {
+    gx.unknown++;
+    {   /* diagnostic : octets suivants, dernière commande valide, et dernier dessin (format de sommet) */
+        static int shown; if (shown++ < 40)
+        hle_log("[gx] commande inconnue %02X (profondeur %d, disponibles %zu ; precedente %02X taille %ld ; suivants %02X %02X %02X %02X %02X %02X %02X %02X ; dernier dessin : prim %d vat %d n=%u taille_sommet=%d vcd=%08X/%08X vat_a=%08X)\n",
+                cmd, depth, avail, prev_cmd, prev_size, p[0], avail > 1 ? p[1] : 0, avail > 2 ? p[2] : 0, avail > 3 ? p[3] : 0, avail > 4 ? p[4] : 0, avail > 5 ? p[5] : 0, avail > 6 ? p[6] : 0, avail > 7 ? p[7] : 0,
+                last_prim, last_vat, last_count, last_vsize, gx.vcd_lo, gx.vcd_hi, gx.vat_a[last_vat & 7]);
+    }
+    if (depth > 0) {
+        static int dd; if (dd++ < 3) {
+            hle_log("[gx] liste d'affichage %08X taille %u, echec a l'offset %u ; octets avant (24) : ", dbg_dl_addr, dbg_dl_size, dbg_dl_off);
+            for (int k = 24; k > 0; k--) if ((int)dbg_dl_off - k >= 0) hle_log("%02X ", PPC_MEM(dbg_dl_addr)[dbg_dl_off - (uint32_t)k]);
+            hle_log("| apres : ");
+            for (int k = 0; k < 16 && dbg_dl_off + (uint32_t)k < dbg_dl_size; k++) hle_log("%02X ", PPC_MEM(dbg_dl_addr)[dbg_dl_off + (uint32_t)k]);
+            hle_log("\n");
+        }
+    }
+    { static int dumped; if (dumped == 0 && depth == 0) raw_dump(); if (dumped++ < 2) {
+        hle_log("[gx] historique (ancien -> recent ; C=reg CP, D=dessin cmd/n/taille_sommet, L=liste d'affichage adresse/taille) :\n");
+        for (unsigned i = 0; i < 64; i++) { hist_t* h = &hist[(hist_pos + i) & 63]; if (!h->t) continue; hle_log("  %c prof=%d %08X %08X %08X\n", h->t, h->depth, h->a, h->b, h->c); }
+    } }
+    return -1;
+}
+
 static void call_display_list(uint32_t addr, uint32_t size, int depth) {
     gx.dl_calls++;
     hist_add('L', depth, addr, size, 0);
@@ -175,11 +204,27 @@ static void call_display_list(uint32_t addr, uint32_t size, int depth) {
 }
 
 /* Décode une commande à partir de p ; retourne la taille consommée, 0 si incomplet, -1 si invalide. */
-static long parse_one(const uint8_t* p, size_t avail, int depth) {
+static inline long parse_one(const uint8_t* p, size_t avail, int depth) {
     if (!avail) return 0;
     uint8_t cmd = p[0];
     gx.cmds++;
-    static uint8_t prev_cmd; static long prev_size; static int last_prim, last_vat, last_vsize; static uint32_t last_count;
+    if (__builtin_expect(cmd == 0x61u, 1)) {
+        if (avail < 5) return 0;
+        bp_write(be32(p + 1));
+        return 5;
+    }
+    if ((cmd & 0xC0u) == 0x80u) {   /* dessin : 0x80..0xBF */
+        if (avail < 3) return 0;
+        int vat = cmd & 7; int prim = (cmd >> 3) & 7;
+        uint32_t count = be16(p + 1);
+        long vs = vertex_size(vat), total = 3 + vs * (long)count;
+        if ((size_t)total > avail) return 0;
+        hist_add('D', depth, cmd, count, (uint32_t)vs);
+        gx.draws++; gx.verts += count; gx.prim_count[prim]++;
+        gxr_draw(prim, vat, (int)count, p + 3);
+        prev_cmd = cmd; prev_size = total; last_prim = prim; last_vat = vat; last_count = count; last_vsize = (int)vs;
+        return total;
+    }
     switch (cmd) {
     case 0x00: return 1;
     case 0x08: if (avail < 6) return 0; cp_write(p[1], be32(p + 2)); return 6;
@@ -187,7 +232,8 @@ static long parse_one(const uint8_t* p, size_t avail, int depth) {
         if (avail < 5) return 0;
         uint32_t w = be32(p + 1); uint32_t n = ((w >> 16) & 0xF) + 1, base = w & 0xFFFF;
         if (avail < 5 + 4 * n) return 0;
-        for (uint32_t i = 0; i < n; i++) if (base + i < 0x1100) gx.xf[base + i] = be32(p + 5 + 4 * i);
+        uint32_t end = base + n <= 0x1100u ? n : (base < 0x1100u ? 0x1100u - base : 0u);
+        for (uint32_t i = 0; i < end; i++) gx.xf[base + i] = be32(p + 5 + 4 * i);
         if (base + n > 0x600) gx.xf_ver++;
         gx.xf_writes += n;
         return (long)(5 + 4 * n);
@@ -199,41 +245,7 @@ static long parse_one(const uint8_t* p, size_t avail, int depth) {
     case 0x40: if (avail < 9) return 0; call_display_list(be32(p + 1) & 0x1FFFFFFF, be32(p + 5), depth); return 9;
     case 0x44: return 1;
     case 0x48: return 1;
-    case 0x61: if (avail < 5) return 0; bp_write(be32(p + 1)); return 5;
-    default:
-        if ((cmd & 0xC0) == 0x80) {   /* dessin : 0x80..0xBF */
-            if (avail < 3) return 0;
-            int vat = cmd & 7; int prim = (cmd >> 3) & 7;
-            uint32_t count = be16(p + 1);
-            long vs = vertex_size(vat), total = 3 + vs * (long)count;
-            if ((size_t)total > avail) return 0;
-            hist_add('D', depth, cmd, count, (uint32_t)vs);
-            gx.draws++; gx.verts += count; gx.prim_count[prim]++;
-            gxr_draw(prim, vat, (int)count, p + 3);
-            prev_cmd = cmd; prev_size = total; last_prim = prim; last_vat = vat; last_count = count; last_vsize = (int)vs;
-            return total;
-        }
-        gx.unknown++;
-        {   /* diagnostic : octets suivants, dernière commande valide, et dernier dessin (format de sommet) */
-            static int shown; if (shown++ < 40)
-            hle_log("[gx] commande inconnue %02X (profondeur %d, disponibles %zu ; precedente %02X taille %ld ; suivants %02X %02X %02X %02X %02X %02X %02X %02X ; dernier dessin : prim %d vat %d n=%u taille_sommet=%d vcd=%08X/%08X vat_a=%08X)\n",
-                    cmd, depth, avail, prev_cmd, prev_size, p[0], avail > 1 ? p[1] : 0, avail > 2 ? p[2] : 0, avail > 3 ? p[3] : 0, avail > 4 ? p[4] : 0, avail > 5 ? p[5] : 0, avail > 6 ? p[6] : 0, avail > 7 ? p[7] : 0,
-                    last_prim, last_vat, last_count, last_vsize, gx.vcd_lo, gx.vcd_hi, gx.vat_a[last_vat & 7]);
-        }
-        if (depth > 0) {
-            static int dd; if (dd++ < 3) {
-                hle_log("[gx] liste d'affichage %08X taille %u, echec a l'offset %u ; octets avant (24) : ", dbg_dl_addr, dbg_dl_size, dbg_dl_off);
-                for (int k = 24; k > 0; k--) if ((int)dbg_dl_off - k >= 0) hle_log("%02X ", PPC_MEM(dbg_dl_addr)[dbg_dl_off - (uint32_t)k]);
-                hle_log("| apres : ");
-                for (int k = 0; k < 16 && dbg_dl_off + (uint32_t)k < dbg_dl_size; k++) hle_log("%02X ", PPC_MEM(dbg_dl_addr)[dbg_dl_off + (uint32_t)k]);
-                hle_log("\n");
-            }
-        }
-        { static int dumped; if (dumped == 0 && depth == 0) raw_dump(); if (dumped++ < 2) {
-            hle_log("[gx] historique (ancien -> recent ; C=reg CP, D=dessin cmd/n/taille_sommet, L=liste d'affichage adresse/taille) :\n");
-            for (unsigned i = 0; i < 64; i++) { hist_t* h = &hist[(hist_pos + i) & 63]; if (!h->t) continue; hle_log("  %c prof=%d %08X %08X %08X\n", h->t, h->depth, h->a, h->b, h->c); }
-        } }
-        return -1;
+    default: return gx_unknown_cmd(p, avail, depth, cmd);
     }
 }
 
@@ -258,7 +270,7 @@ int gx_hw_store(uint32_t a, uint64_t v, int size) {
     if (page == 0xCC008u) {
         /* Cas courant (mot de 4 octets, FIFO reliée au GPU, fil GP actif) écrit directement dans le tampon du fil CPU (gp_push), sans
          * les trois appels intermédiaires : ~3 % du fil CPU en combat (profil --hostprof). */
-        extern volatile LONG g_active; extern uint8_t gp_stage[]; extern size_t gp_stage_n; void gp_flush(void);
+        extern volatile int32_t g_active; extern uint8_t gp_stage[]; extern size_t gp_stage_n; void gp_flush(void);
         if (__builtin_expect(size == 4 && cpu_linked && g_active, 1)) {
             uint32_t x = __builtin_bswap32((uint32_t)v); memcpy(gp_stage + gp_stage_n, &x, 4); gp_stage_n += 4;
             if (gp_stage_n >= 4096) gp_flush();
@@ -293,6 +305,34 @@ void gx_wgpipe(uint64_t v, int size) {
     else if (size == 1) { b[0] = (uint8_t)v; }
     else { uint64_t x = __builtin_bswap64(v); memcpy(b, &x, 8); }
     gp_feed(b, (size_t)size);
+}
+void gx_wgpipe_bytes(const void* data, size_t len) {
+    const uint8_t* src = (const uint8_t*)data;
+    if (!cpu_linked) {
+        if (pi_wr + (uint32_t)len > pi_end && pi_end > pi_base) pi_wr = pi_base;
+        memcpy(ppc_mem + (pi_wr & 0x1FFFFFFFu), src, len);
+        pi_wr += (uint32_t)len;
+        pi_shadow_wr();
+        return;
+    }
+    extern volatile int32_t g_active; extern uint8_t gp_stage[]; extern size_t gp_stage_n; void gp_flush(void);
+    if (__builtin_expect(g_active, 1)) {
+        if (gp_stage_n + len > 4096) gp_flush();
+        if (len <= 4096) {
+            memcpy(gp_stage + gp_stage_n, src, len);
+            gp_stage_n += len;
+            if (gp_stage_n >= 4096) gp_flush();
+        } else {
+            size_t off = 0;
+            while (off < len) {
+                size_t k = len - off > 4096 ? 4096 : len - off;
+                memcpy(gp_stage, src + off, k); gp_stage_n = k; gp_flush();
+                off += k;
+            }
+        }
+        return;
+    }
+    gp_feed(src, len);
 }
 /* Interprétation d'octets du flux GP (fil CPU en mode synchrone, fil GP sinon). */
 static void gp_parse_stream(void);

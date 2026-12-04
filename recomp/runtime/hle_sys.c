@@ -1,12 +1,12 @@
 /* HLE : initialisation OS, journal (OSReport/OSPanic), VI, DVD. */
 #define _CRT_SECURE_NO_WARNINGS
-#define WIN32_LEAN_AND_MEAN
-#include <windows.h>
+#include "pal.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "hle.h"
 #include "gx.h"
+#include "menu.h"
 
 /* ------------------------------------------------------------------ OS */
 
@@ -92,6 +92,7 @@ HLE(OSRestart) {
     (void)c;
     extern int g_det, g_show_window;
     hle_log("[os] OSRestart -> redemarrage du jeu\n");
+#ifdef _WIN32
     if (!g_det && g_show_window) {
         char exe[MAX_PATH];
         if (GetModuleFileNameA(NULL, exe, MAX_PATH) > 0) {
@@ -105,6 +106,7 @@ HLE(OSRestart) {
             free(cmd);
         }
     }
+#endif
     sched_quit();
 }
 
@@ -122,12 +124,12 @@ extern volatile int g_paused;
 /* Un seul retrace en attente à la fois, repéré par une génération : un retrace devenu caduc (remplacé par un autre) est ignoré. Quand le GP a
  * une image de retard, le retrace n'est plus reprogrammé toutes les 500 µs (attente active du planificateur, qui ralentissait le fil GP sur
  * un cœur partagé) : le fil GP le relance dès qu'il termine une image (vi_gp_frame_done), avec un repli à 4 ms. */
-static volatile LONG rt_gen, rt_armed;
+static volatile int32_t rt_gen, rt_armed;
 static void retrace_tick(void* arg);
-static void rt_post(uint64_t when) { LONG g = InterlockedIncrement(&rt_gen); sched_post(when, retrace_tick, (void*)(intptr_t)g); }
-void vi_gp_frame_done(void) { if (rt_armed && InterlockedExchange(&rt_armed, 0)) rt_post(host_now_us()); }   /* fil GP */
+static void rt_post(uint64_t when) { int32_t g = __atomic_add_fetch(&rt_gen, 1, __ATOMIC_SEQ_CST); sched_post(when, retrace_tick, (void*)(intptr_t)g); }
+void vi_gp_frame_done(void) { if (rt_armed && __atomic_exchange_n(&rt_armed, 0, __ATOMIC_SEQ_CST)) rt_post(host_now_us()); }   /* fil GP */
 static void retrace_tick(void* arg) {
-    if ((LONG)(intptr_t)arg != rt_gen) return;   /* caduc */
+    if ((int32_t)(intptr_t)arg != rt_gen) return;   /* caduc */
     extern volatile int g_bg_paused;
     extern int g_det;
     extern int platform_vsync_locked(void);
@@ -137,8 +139,8 @@ static void retrace_tick(void* arg) {
         if (!platform_vsync_locked()) g_vi_behind_n++;
         if (PBR_ENVF("PBR_OLDBEHIND")) { rt_post(host_now_us() + 500); return; }   /* ancien comportement (comparaison) */
         rt_post(host_now_us() + (platform_vsync_locked() ? 25000 : 4000));         /* repli */
-        InterlockedExchange(&rt_armed, 1);
-        if (!gp_behind() && InterlockedExchange(&rt_armed, 0)) rt_post(host_now_us());   /* image terminée entre-temps */
+        __atomic_store_n(&rt_armed, 1, __ATOMIC_SEQ_CST);
+        if (!gp_behind() && __atomic_exchange_n(&rt_armed, 0, __ATOMIC_SEQ_CST)) rt_post(host_now_us());   /* image terminée entre-temps */
         return;
     }
     vi_retraces++;
@@ -159,7 +161,7 @@ static void retrace_tick(void* arg) {
         { extern int input_reads_count(void); static int last_rd; int rd = input_reads_count(); hle_log("[perf] lectures KPAD : %d\n", rd - last_rd); last_rd = rd; }
         gx_stats_log(); gxr_perf_log();
         {   /* rythme du fil CPU : inactivité du planificateur, sommeil des boucles d'attente du jeu, retraces retardés par le GP, jetons draw done */
-            extern unsigned long long g_sched_idle_tsc, g_spin_tsc; static unsigned long long lt; static uint64_t lq; unsigned long long t = __builtin_ia32_rdtsc();
+            extern unsigned long long g_sched_idle_tsc, g_spin_tsc; static unsigned long long lt; static uint64_t lq; unsigned long long t = pbr_rdtsc();
             double r = (lq && now > lq) ? (double)(t - lt) / ((double)(now - lq) / 1000.0) : 0; lt = t; lq = now;
             if (r > 0) hle_log("[perf] fil CPU : inactif %.0f ms, attente active endormie %.0f ms ; retraces retardes %u, draw done %u\n", g_sched_idle_tsc / r, g_spin_tsc / r, g_vi_behind_n, g_drawdone_n);
             g_sched_idle_tsc = g_spin_tsc = 0; g_vi_behind_n = g_drawdone_n = 0;
@@ -173,13 +175,20 @@ static void retrace_tick(void* arg) {
         vi_due = now + 16667;
         if (gp_in_flight() >= 2) {
             rt_post(now + 25000);   /* filet de sécurité si aucun échange n'a lieu */
-            InterlockedExchange(&rt_armed, 1);
-            if (gp_in_flight() < 2 && InterlockedExchange(&rt_armed, 0)) rt_post(host_now_us());
+            __atomic_store_n(&rt_armed, 1, __ATOMIC_SEQ_CST);
+            if (gp_in_flight() < 2 && __atomic_exchange_n(&rt_armed, 0, __ATOMIC_SEQ_CST)) rt_post(host_now_us());
         } else {
             rt_post(now + 12000);   /* verrouille le pipeline à 1 image d'avance sur le VBlank suivant */
         }
     } else {
-        vi_due += (!g_det && g_fastfwd) ? 8333 : 16667;
+        extern Settings g_set;
+        if (!g_det && g_fastfwd) {
+            int fs = g_set.ffspeed;
+            if (fs == 0) vi_due = now;
+            else vi_due += (uint64_t)(16667 / (fs >= 2 && fs <= 4 ? fs : 2));
+        } else {
+            vi_due += 16667;
+        }
         if (g_uncapped) vi_due = now;   /* --uncapped : pas de limiteur a 60 Hz (le jeu avance aussi vite que la machine le permet) */
         if (vi_due + 100000 < now) vi_due = now;  /* rattrapage borné */
         rt_post(vi_due);

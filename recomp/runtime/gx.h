@@ -24,6 +24,7 @@ typedef struct {
 extern gx_state_t gx;
 
 void gx_wgpipe(uint64_t value, int size);   /* écriture dans 0xCC008000 (big-endian) */
+void gx_wgpipe_bytes(const void* data, size_t len);   /* écriture en bloc déjà big-endian dans 0xCC008000 */
 void gx_init_state(void);
 void gp_feed(const uint8_t* bytes, size_t n);   /* interprète des octets du flux GP (fil courant) */
 
@@ -66,6 +67,7 @@ int gxr_can_interp(void);
 uint64_t gxr_last_xfb_us(void);
 uint64_t gxr_xfb_dt_us(void);
 float gxr_last_draw_ms(void);
+unsigned gxr_last_frame_draws(void);
 void platform_present_interp(float alpha);
 
 /* Plateforme (platform.c) */

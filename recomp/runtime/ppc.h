@@ -231,6 +231,17 @@ static inline __attribute__((always_inline)) void ppc_psq_st(ppc_ctx* c, int s, 
     if (__builtin_expect(!(g & 4), 1)) { wrf32(ea, (float)F(s)); if (!w) wrf32(ea + 4, (float)P1(s)); return; }
     ppc_psq_st_q(c, s, ea, w, g);
 }
+/* Variantes RAM directes (pile r1, zones SDA r2/r13) : sautent PPC_IS_HW, gx_hw_store et le décalage bit 29. */
+static inline __attribute__((always_inline)) void ppc_psq_l_ram(ppc_ctx* c, int d, uint32_t ea, int w, int i) {
+    uint32_t g = c->gqr[i];
+    if (__builtin_expect(!((g >> 16) & 4), 1)) { F(d) = (double)rdf32_ram(ea); P1(d) = w ? 1.0 : (double)rdf32_ram(ea + 4); return; }
+    ppc_psq_l_q(c, d, ea, w, g);
+}
+static inline __attribute__((always_inline)) void ppc_psq_st_ram(ppc_ctx* c, int s, uint32_t ea, int w, int i) {
+    uint32_t g = c->gqr[i];
+    if (__builtin_expect(!(g & 4), 1)) { wrf32_ram(ea, (float)F(s)); if (!w) wrf32_ram(ea + 4, (float)P1(s)); return; }
+    ppc_psq_st_q(c, s, ea, w, g);
+}
 static __attribute__((noinline, unused)) void ppc_psq_l_q(ppc_ctx* c, int d, uint32_t ea, int w, uint32_t g) {
     uint32_t type = (g >> 16) & 7;
     int sc = (int)((g >> 24) & 63); if (sc & 32) sc -= 64;

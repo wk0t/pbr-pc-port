@@ -1,80 +1,112 @@
 /* Effets auxiliaires AX (réverbération du jeu) exécutés par un fil hôte dédié.
- *
- * Le callback d'effet du jeu (AXFXReverbHiExpCallback, code recompilé) traite les tampons auxiliaires sur place, une fois par trame AX
- * (3 ms). Exécuté sur le fil CPU, il coûtait ~13 % d'images par seconde en combat. Un crochet d'entrée (recomp/hle.txt : entry-hook) appelle
- * aux_offload : au lieu d'exécuter le corps, il copie le contexte du processeur et met le travail en file ; ce fil rappelle alors la fonction
- * d'origine (le crochet renvoie 0 sur ce fil) avec une pile guest privée. Les tampons auxiliaires forment un anneau de 3 entrées (DSP écrit,
- * CPU traite, DSP lit) : le fil CPU n'attend que si le travail n'est pas fini quand le mélangeur relit la sortie (aux_wait, appelé par
- * ax_mixer.c). En mode déterministe (--det) ou avec PBR_AUXASYNC=0, le callback s'exécute sur place comme avant. */
+ * Sur Windows : CreateThread/Event natifs ; sur POSIX (Linux/macOS/Android) : pthread + condvar. */
 #define _CRT_SECURE_NO_WARNINGS
-#include <windows.h>
+#include "pal.h"
+#ifndef _WIN32
+#include <pthread.h>
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "hle.h"
 
 extern int g_det;
-void fn_802928E4(ppc_ctx* c);   /* AXFXReverbHiExpCallback (code recompilé) */
+void axfx_reverb_hi_exp_exec(uint32_t data_a, uint32_t rev_a);   /* implémentation C native bit-exacte (hle_fast.c) */
 
-#define WSTACK_TOP 0x93FF0000u   /* pile guest privée du fil d'effets : MEM2 au-delà de l'arène du jeu (90002000..933E0000) */
+#define WSTACK_TOP 0x93FF0000u   /* zone MEM2 hors arène du jeu pour les 3 pointeurs de canaux */
 #define QN 8
 
-typedef struct { ppc_ctx regs; uint32_t chan[3], ctx; } AuxJob;
+typedef struct { uint32_t chan[3], ctx; } AuxJob;
 static AuxJob jobs[QN];
-static volatile LONG submitted, completed;
-static HANDLE worker, ev_job;
+static volatile int32_t submitted, completed;
 static __thread int in_worker;
 static unsigned long long n_async, n_sync, n_wait;
 
+#ifdef _WIN32
+static HANDLE worker, ev_job;
 static DWORD WINAPI aux_main(LPVOID p) {
     (void)p;
     in_worker = 1;
     for (;;) {
         WaitForSingleObject(ev_job, INFINITE);
-        while (completed != submitted) {
-            AuxJob* j = &jobs[(unsigned)completed % QN];
-            ppc_ctx* w = &j->regs;
-            w->r[1] = WSTACK_TOP - 0x40;
+        while (__atomic_load_n(&completed, __ATOMIC_RELAXED) != __atomic_load_n(&submitted, __ATOMIC_ACQUIRE)) {
+            int32_t cidx = __atomic_load_n(&completed, __ATOMIC_RELAXED);
+            AuxJob* j = &jobs[(unsigned)cidx % QN];
             wr32(WSTACK_TOP - 0x20, j->chan[0]); wr32(WSTACK_TOP - 0x1C, j->chan[1]); wr32(WSTACK_TOP - 0x18, j->chan[2]);
-            w->r[3] = WSTACK_TOP - 0x20; w->r[4] = j->ctx;
-            fn_802928E4(w);
-            MemoryBarrier();
-            InterlockedIncrement(&completed);
+            axfx_reverb_hi_exp_exec(WSTACK_TOP - 0x20, j->ctx);
+            __atomic_store_n(&completed, cidx + 1, __ATOMIC_RELEASE);
         }
     }
     return 0;
 }
+#else
+static int worker_started;
+static pthread_t worker_thr;
+static pthread_mutex_t aux_mx = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t aux_cv = PTHREAD_COND_INITIALIZER;
+static void* aux_main(void* p) {
+    (void)p;
+    in_worker = 1;
+    for (;;) {
+        pthread_mutex_lock(&aux_mx);
+        while (__atomic_load_n(&completed, __ATOMIC_RELAXED) == __atomic_load_n(&submitted, __ATOMIC_ACQUIRE))
+            pthread_cond_wait(&aux_cv, &aux_mx);
+        pthread_mutex_unlock(&aux_mx);
+        while (__atomic_load_n(&completed, __ATOMIC_RELAXED) != __atomic_load_n(&submitted, __ATOMIC_ACQUIRE)) {
+            int32_t cidx = __atomic_load_n(&completed, __ATOMIC_RELAXED);
+            AuxJob* j = &jobs[(unsigned)cidx % QN];
+            wr32(WSTACK_TOP - 0x20, j->chan[0]); wr32(WSTACK_TOP - 0x1C, j->chan[1]); wr32(WSTACK_TOP - 0x18, j->chan[2]);
+            axfx_reverb_hi_exp_exec(WSTACK_TOP - 0x20, j->ctx);
+            __atomic_store_n(&completed, cidx + 1, __ATOMIC_RELEASE);
+        }
+    }
+    return NULL;
+}
+#endif
 
 int aux_offload(ppc_ctx* c) {
     static int mode = -1;
     if (in_worker) return 0;
-    if (mode < 0) { const char* e = getenv("PBR_AUXASYNC"); mode = e ? atoi(e) != 0 : !g_det; }   /* PBR_AUXASYNC=1 force le fil meme en mode deterministe (essais d'equivalence) */
+    if (mode < 0) { const char* e = getenv("PBR_AUXASYNC"); mode = e ? atoi(e) != 0 : !g_det; }
     if (!mode) return 0;
+#ifdef _WIN32
     if (!worker) {
         ev_job = CreateEventA(NULL, FALSE, FALSE, NULL);
         worker = CreateThread(NULL, 0, aux_main, NULL, 0, NULL);
         if (worker) SetThreadPriority(worker, THREAD_PRIORITY_ABOVE_NORMAL);
         else { mode = 0; return 0; }
-        hle_log("[ax] effets auxiliaires (reverberation) executes par un fil dedie\n");
+        hle_log("[ax] effets auxiliaires (reverberation C native) executes par un fil dedie\n");
     }
-    LONG sub = submitted;
-    if (sub - completed >= QN) { n_sync++; return 0; }   /* file pleine : exécution sur place */
+#else
+    if (!worker_started) {
+        if (pthread_create(&worker_thr, NULL, aux_main, NULL) == 0) {
+            worker_started = 1;
+            hle_log("[ax] effets auxiliaires (reverberation C native) executes par un fil dedie\n");
+        } else { mode = 0; return 0; }
+    }
+#endif
+    int32_t sub = __atomic_load_n(&submitted, __ATOMIC_RELAXED);
+    if (sub - __atomic_load_n(&completed, __ATOMIC_ACQUIRE) >= QN) { n_sync++; return 0; }
     AuxJob* j = &jobs[(unsigned)sub % QN];
-    memcpy(&j->regs, c, sizeof *c);
     j->chan[0] = rd32(c->r[3]); j->chan[1] = rd32(c->r[3] + 4); j->chan[2] = rd32(c->r[3] + 8); j->ctx = c->r[4];
-    MemoryBarrier();
-    InterlockedIncrement(&submitted);
+    __atomic_store_n(&submitted, sub + 1, __ATOMIC_RELEASE);
+#ifdef _WIN32
     SetEvent(ev_job);
+#else
+    pthread_mutex_lock(&aux_mx);
+    pthread_cond_signal(&aux_cv);
+    pthread_mutex_unlock(&aux_mx);
+#endif
     n_async++;
     return 1;
 }
 
-/* Attend la fin des traitements en cours (avant de relire les sorties auxiliaires). */
 void aux_wait(void) {
-    if (completed == submitted) return;
+    if (__atomic_load_n(&completed, __ATOMIC_ACQUIRE) == __atomic_load_n(&submitted, __ATOMIC_RELAXED)) return;
     n_wait++;
-    DWORD t0 = GetTickCount();
-    while (completed != submitted && GetTickCount() - t0 < 50) SwitchToThread();
+    uint64_t t0 = host_now_us();
+    while (__atomic_load_n(&completed, __ATOMIC_ACQUIRE) != __atomic_load_n(&submitted, __ATOMIC_RELAXED) && host_now_us() - t0 < 50000ULL)
+        pbr_yield();
 }
 
 void aux_stats(unsigned long long* a, unsigned long long* s, unsigned long long* w) { *a = n_async; *s = n_sync; *w = n_wait; }
