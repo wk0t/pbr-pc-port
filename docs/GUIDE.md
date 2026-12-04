@@ -8,7 +8,7 @@ This guide covers everything a player needs: installation, first launch, every l
 | --- | --- |
 | Windows 10 or 11, 64-bit | Primary verified platform. Experimental Linux, macOS, and Android source/CMake/NDK builds are included in v1.5.0 but have not been tested on physical target devices yet. |
 | A GPU with OpenGL 3.3 | Any GPU from the last ten years. Update the driver; the "Microsoft Basic Display Adapter" is not enough. |
-| MinGW-w64 GCC 13 or newer | Downloaded automatically by the launcher if absent, or detected in `C:\mingw64`, `C:\msys64\ucrt64`, `C:\w64devkit` or `PATH`. |
+| MinGW-w64 GCC 13 or newer | Downloaded automatically by the launcher if absent, or detected automatically from live Windows Registry `PATH` / Uninstall entries, `C:\mingw64`, `C:\msys64`, `C:\w64devkit`, `C:\TDM-GCC-64`, Chocolatey, or `PBR_GCC` (exe or folder). |
 | Your own disc image | *Pokémon Battle Revolution*, European version **RPBP01**, revision 0. `.iso`, `.rvz`, `.wia`, `.gcz`, `.wbfs`, `.ciso` or extracted folder (`sys\` + `files\`). Disc extractor (`nodtool`) downloaded automatically if needed. |
 | About 3 GB of free space | Generated C code, objects and the executable. |
 
@@ -40,7 +40,7 @@ Optional: **Profile-guided optimisation** adds about 35 minutes once and saves a
 
 Click **PLAY** [JOUER]. The launcher minimises itself while you play (can be disabled in **Advanced**). Close the game window or press Alt+F4 to quit; your settings are saved.
 
-## 5. Launcher options (v1.5.0)
+## 5. Launcher options (v1.6.0)
 
 Use **`Ctrl+F`** in the sidebar search bar to jump instantly to any of the 54 settings across all 10 sections. The **Home** page includes a **Hardware Advisor** that recommends a profile for your CPU/GPU.
 

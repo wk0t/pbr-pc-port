@@ -17,12 +17,36 @@ IS_WIN = sys.platform.startswith("win")
 IS_MAC = sys.platform == "darwin"
 IS_LINUX = sys.platform.startswith("linux")
 
-if IS_WIN:
-    GCC = os.environ.get("PBR_GCC") or shutil.which("gcc") or r"C:\mingw64\bin\gcc.exe"
-elif IS_MAC:
-    GCC = os.environ.get("PBR_GCC") or shutil.which("clang") or shutil.which("gcc") or "clang"
-else:
-    GCC = os.environ.get("PBR_GCC") or shutil.which("gcc") or shutil.which("clang") or "gcc"
+def _find_compiler():
+    env_gcc = os.environ.get("PBR_GCC", "").strip().strip('"')
+    if env_gcc:
+        if os.path.isfile(env_gcc):
+            return env_gcc
+        if os.path.isdir(env_gcc):
+            for sub in (("gcc.exe",), ("bin", "gcc.exe"), ("mingw64", "bin", "gcc.exe")) if IS_WIN else (("gcc",), ("bin", "gcc"), ("clang",), ("bin", "clang")):
+                cand = os.path.join(env_gcc, *sub)
+                if os.path.isfile(cand):
+                    return cand
+    if IS_WIN:
+        try:
+            sys.path.insert(0, str(ROOT / "launcher"))
+            import pbr_core as _core
+            found = _core.find_gcc()
+            if found:
+                return found
+        except Exception:
+            pass
+        return shutil.which("gcc") or r"C:\mingw64\bin\gcc.exe"
+    if IS_MAC:
+        return shutil.which("clang") or shutil.which("gcc") or "clang"
+    return shutil.which("gcc") or shutil.which("clang") or "gcc"
+
+
+GCC = _find_compiler()
+if IS_WIN and GCC and os.path.isfile(GCC):
+    _gdir = os.path.dirname(os.path.abspath(GCC))
+    if _gdir.lower() not in os.environ.get("PATH", "").lower():
+        os.environ["PATH"] = _gdir + os.pathsep + os.environ.get("PATH", "")
 
 TRACE = False
 WATCH_ADDR = ""

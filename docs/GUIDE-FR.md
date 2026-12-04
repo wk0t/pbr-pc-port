@@ -8,7 +8,7 @@ Ce guide couvre tout ce qu'il faut pour jouer : installation, premier lancement,
 | --- | --- |
 | Windows 10 ou 11, 64 bits | Plateforme principale vérifiée. Des cibles expérimentales Linux, macOS et Android (sources/CMake/NDK) sont incluses en v1.5.0 mais non testées sur appareils physiques. |
 | Une carte graphique OpenGL 3.3 | N'importe quelle carte des dix dernières années. Mettez le pilote à jour ; la « Carte vidéo de base Microsoft » ne suffit pas. |
-| MinGW-w64 GCC 13 ou plus récent | Téléchargé automatiquement par le lanceur si absent, ou détecté dans `C:\mingw64`, `C:\msys64\ucrt64`, `C:\w64devkit` ou le `PATH`. |
+| MinGW-w64 GCC 13 ou plus récent | Téléchargé automatiquement par le lanceur si absent, ou détecté automatiquement via le `PATH` / registre Windows en direct, `C:\mingw64`, `C:\msys64`, `C:\w64devkit`, `C:\TDM-GCC-64`, Chocolatey ou `PBR_GCC` (exécutable ou dossier). |
 | Votre propre image du disque | *Pokémon Battle Revolution*, version européenne **RPBP01**, révision 0. `.iso`, `.rvz`, `.wia`, `.gcz`, `.wbfs`, `.ciso` ou dossier extrait (`sys\` + `files\`). Extracteur (`nodtool`) téléchargé automatiquement si nécessaire. |
 | Environ 3 Go libres | Code C généré, objets et exécutable. |
 
@@ -40,7 +40,7 @@ Facultatif : **Optimisation guidée par profil**, environ 35 minutes une seule f
 
 Cliquez sur **JOUER**. Le lanceur se réduit pendant la partie (désactivable dans **Avancé**). Fermez la fenêtre du jeu ou faites Alt+F4 pour quitter ; vos réglages sont enregistrés.
 
-## 5. Options du lanceur (v1.5.0)
+## 5. Options du lanceur (v1.6.0)
 
 Utilisez **`Ctrl+F`** dans la barre de recherche latérale pour accéder instantanément à n'importe lequel des 54 réglages répartis sur 10 sections. L'**Accueil** inclut un **Conseiller matériel** qui propose en un clic le préréglage adapté à votre PC.
 

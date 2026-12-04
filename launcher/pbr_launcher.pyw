@@ -1846,6 +1846,12 @@ class App(tk.Tk if tk else object):
                                capture_output=True, text=True, encoding="utf-8", errors="replace",
                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             self._logline((r.stdout or "")[-600:] + (r.stderr or "")[-300:])
+            gcc = core.find_gcc(self.cfg)
+            if gcc:
+                gdir = os.path.dirname(gcc)
+                if gdir.lower() not in os.environ.get("PATH", "").lower():
+                    os.environ["PATH"] = gdir + os.pathsep + os.environ.get("PATH", "")
+                self._logline("Compilateur MinGW-w64 détecté : " + gcc)
             self.after(0, self._refresh)
         threading.Thread(target=work, daemon=True).start()
 

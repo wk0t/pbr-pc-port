@@ -37,11 +37,14 @@ static int32_t auxbuf[3][2][FRAME_SAMPLES];   /* bus auxiliaires A, B, C : gauch
 
 static void mix_voice(uint32_t pb, int32_t* mixl, int32_t* mixr) {
     uint32_t ctrl = rd32(pb + 0x0C);
+    uint32_t src_type = rd16(pb + 0x08);
     uint32_t ratio = (rd16(pb + 0xA6) << 16) | rd16(pb + 0xA8);
+    if (src_type == 0 && ratio == 0) ratio = 0x10000u;
     uint32_t frac = rd16(pb + 0xAA);
     int s0 = s16(rd16(pb + 0xAC)), s1 = s16(rd16(pb + 0xAE));
     int ve = (int)rd16(pb + 0x6A), ved = s16(rd16(pb + 0x6C));
     int vl = (int)rd16(pb + 0x14), vld = s16(rd16(pb + 0x16)), vr = (int)rd16(pb + 0x18), vrd = s16(rd16(pb + 0x1A));
+    int vs = (ctrl & 4u) ? (int)rd16(pb + 0x34) : 0, vsd = (ctrl & 4u) ? s16(rd16(pb + 0x36)) : 0;
     /* Champs de décodage hissés en registres locaux pour toute la trame (96 échantillons) : évite ~1 300 accès mémoire big-endian par voix. */
     uint32_t fmt = rd16(pb + 0x70), loop = rd16(pb + 0x6E);
     uint32_t cur = rd32(pb + 0x7A), end = rd32(pb + 0x76), lp = rd32(pb + 0x72);
@@ -90,18 +93,22 @@ static void mix_voice(uint32_t pb, int32_t* mixl, int32_t* mixr) {
                     if (v > 32767) v = 32767; else if (v < -32768) v = -32768;
                     smp = v;
                     yn2 = yn1; yn1 = v;
-                    if (cur == end) {
+                    if (cur >= end) {
+                        /* Sur le vrai DSP AX Wii, l'adresse courante rebascule TOUJOURS sur lp (ZeroBuffer pour NW4R)
+                         * à la fin d'une voix non bouclée : AxVoice::IsPlayFinished() détecte la fin uniquement en
+                         * vérifiant que cur se trouve dans ZeroBuffer. Sans cela, les phrases du commentateur restaient
+                         * bloquées sur le 1er segment et bloquaient toute la file des commentaires de combat. */
+                        ps = lp_ps; yn1 = lp_yn1; yn2 = lp_yn2; cur = lp;
                         if (!loop) { active = 0; stopped = 1; }
-                        else { ps = lp_ps; yn1 = lp_yn1; yn2 = lp_yn2; cur = lp; }
                     } else cur++;
                 } else if (fmt == 10) {
                     uint16_t u; memcpy(&u, mem0 + cur * 2u, 2);
                     smp = (int)(int16_t)__builtin_bswap16(u);
-                    if (cur == end) { if (!loop) { active = 0; stopped = 1; } else cur = lp; }
+                    if (cur >= end) { cur = lp; if (!loop) { active = 0; stopped = 1; } }
                     else cur++;
                 } else if (fmt == 25) {
                     smp = (int)(int8_t)mem0[cur] * 256;
-                    if (cur == end) { if (!loop) { active = 0; stopped = 1; } else cur = lp; }
+                    if (cur >= end) { cur = lp; if (!loop) { active = 0; stopped = 1; } }
                     else cur++;
                 } else {
                     active = 0; stopped = 1; smp = 0;
@@ -112,6 +119,10 @@ static void mix_voice(uint32_t pb, int32_t* mixl, int32_t* mixr) {
         int o = (out * ve) >> 15;
         if (ctrl & 1u) mixl[n] += (o * vl) >> 15;
         if (ctrl & 2u) mixr[n] += (o * vr) >> 15;
+        if (ctrl & 4u) {
+            int ms = (int)(((int64_t)((o * vs) >> 15) * 23170) >> 15);
+            mixl[n] += ms; mixr[n] += ms;
+        }
         if (any_aux) {
             for (int k = 0; k < 3; k++) for (int ch = 0; ch < 2; ch++) if (aon[k][ch]) {
                 auxbuf[k][ch][n] += (o * av[k][ch]) >> 15;
@@ -121,6 +132,7 @@ static void mix_voice(uint32_t pb, int32_t* mixl, int32_t* mixr) {
         ve += ved; if (ve < 0) ve = 0; else if (ve > 0x7FFF) ve = 0x7FFF;
         if (vld) { vl += vld; if (vl < 0) vl = 0; else if (vl > 0xFFFF) vl = 0xFFFF; }
         if (vrd) { vr += vrd; if (vr < 0) vr = 0; else if (vr > 0xFFFF) vr = 0xFFFF; }
+        if (vsd) { vs += vsd; if (vs < 0) vs = 0; else if (vs > 0xFFFF) vs = 0xFFFF; }
     }
     wr32(pb + 0x7A, cur);
     if (fmt == 0) {
@@ -133,6 +145,7 @@ static void mix_voice(uint32_t pb, int32_t* mixl, int32_t* mixr) {
     wr16(pb + 0x6A, (uint32_t)ve);
     if (vld) wr16(pb + 0x14, (uint32_t)vl);
     if (vrd) wr16(pb + 0x18, (uint32_t)vr);
+    if (vsd) wr16(pb + 0x34, (uint32_t)vs);
     if (any_aux) {
         for (int k = 0; k < 3; k++) for (int ch = 0; ch < 2; ch++) if (aon[k][ch] && ad[k][ch]) wr16(pb + 0x1C + 8 * (uint32_t)k + 4 * (uint32_t)ch, (uint32_t)av[k][ch]);
     }

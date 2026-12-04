@@ -41,7 +41,7 @@ PAD_SOURCES = ([("Aucun", "none")]
                   for d in ("+", "-")]
                + [("Gâchette gauche (LT)", "lt"), ("Gâchette droite (RT)", "rt")])
 
-VERSION = "1.5.0"   # version du portage (lanceur + paquet) ; package.py la lit pour les informations de version de l'exe
+VERSION = "1.6.0"   # version du portage (lanceur + paquet) ; package.py la lit pour les informations de version de l'exe
 
 GAME_ID = "RPBP01"
 DOL_SHA1 = "ffcd539d239722b8bb27e45c9ad4aacc818c8933"                   # main.dol de RPBP01 (recomp/dol.py)
@@ -412,40 +412,175 @@ def ensure_nodtool(log, cancel=lambda: False):
     return _download_verified(NODTOOL_URL, NODTOOL_SHA256, os.path.join(TOOLS_DIR, "nodtool.exe"), "nodtool", log, cancel)
 
 
+def _resolve_gcc_candidate(cand):
+    """Résout un chemin vers gcc (fichier direct ou dossier d'installation contenant gcc.exe / bin/gcc.exe)."""
+    if not cand:
+        return ""
+    p = os.path.expanduser(os.path.expandvars(str(cand).strip().strip('"').strip("'")))
+    if not p:
+        return ""
+    if os.path.isfile(p):
+        return os.path.realpath(p)
+    if os.path.isdir(p):
+        subs = (
+            ("gcc.exe",), ("bin", "gcc.exe"), ("mingw64", "bin", "gcc.exe"),
+            ("ucrt64", "bin", "gcc.exe"), ("clang64", "bin", "gcc.exe"), ("mingw32", "bin", "gcc.exe"),
+        ) if sys.platform.startswith("win") else (("gcc",), ("bin", "gcc"), ("clang",), ("bin", "clang"))
+        for sub in subs:
+            q = os.path.join(p, *sub)
+            if os.path.isfile(q):
+                return os.path.realpath(q)
+    return ""
+
+
+def _win_registry_path_dirs():
+    """Lit les variables PATH actuelles du Registre Windows (HKCU + HKLM) pour détecter GCC installé après le démarrage du lanceur."""
+    if not sys.platform.startswith("win"):
+        return []
+    dirs = []
+    seen = set()
+    try:
+        import winreg
+    except ImportError:
+        return []
+    keys = (
+        (winreg.HKEY_CURRENT_USER, r"Environment"),
+        (winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"),
+    )
+    for root, subkey in keys:
+        try:
+            with winreg.OpenKey(root, subkey) as k:
+                val, _ = winreg.QueryValueEx(k, "Path")
+        except OSError:
+            continue
+        for raw in str(val).split(";"):
+            d = os.path.expanduser(os.path.expandvars(raw.strip().strip('"')))
+            if d:
+                low = d.lower()
+                if low not in seen:
+                    seen.add(low)
+                    dirs.append(d)
+    return dirs
+
+
+def _win_registry_gcc_install_dirs():
+    """Cherche les dossiers d'installation MinGW / WinLibs / MSYS2 / TDM-GCC / w64devkit dans le Registre Windows (Uninstall)."""
+    if not sys.platform.startswith("win"):
+        return []
+    out = []
+    try:
+        import winreg
+    except ImportError:
+        return []
+    markers = ("mingw", "winlibs", "msys", "tdm-gcc", "w64devkit", "llvm-mingw")
+    roots = (
+        (winreg.HKEY_CURRENT_USER, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
+        (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
+        (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"),
+    )
+    for root, sub in roots:
+        try:
+            with winreg.OpenKey(root, sub) as h:
+                count = winreg.QueryInfoKey(h)[0]
+                for i in range(count):
+                    try:
+                        name = winreg.EnumKey(h, i)
+                        with winreg.OpenKey(h, name) as sk:
+                            dn = ""
+                            pub = ""
+                            try:
+                                dn = str(winreg.QueryValueEx(sk, "DisplayName")[0])
+                            except OSError:
+                                pass
+                            try:
+                                pub = str(winreg.QueryValueEx(sk, "Publisher")[0])
+                            except OSError:
+                                pass
+                            hay = (name + " " + dn + " " + pub).lower()
+                            if not any(m in hay for m in markers):
+                                continue
+                            for field in ("InstallLocation", "DisplayIcon"):
+                                try:
+                                    v = str(winreg.QueryValueEx(sk, field)[0]).split(",")[0].strip().strip('"')
+                                except OSError:
+                                    continue
+                                if not v:
+                                    continue
+                                d = os.path.dirname(v) if os.path.isfile(v) else v
+                                if d and d not in out:
+                                    out.append(d)
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    return out
+
+
 def find_gcc(cfg=None):
     cands = [(cfg or {}).get("gcc", ""), os.environ.get("PBR_GCC", ""), shutil.which("gcc") or ""]
     if not sys.platform.startswith("win"):
         cands.append(shutil.which("clang") or "")
         for c in cands:
-            if c and os.path.isfile(c):
-                return os.path.realpath(c)
+            r = _resolve_gcc_candidate(c)
+            if r:
+                return r
         return ""
+    for d in _win_registry_path_dirs():
+        cands.append(os.path.join(d, "gcc.exe"))
     cands += [os.path.join(TOOLS_DIR, "mingw64", "bin", "gcc.exe")]
     cands += glob.glob(os.path.join(TOOLS_DIR, "*", "bin", "gcc.exe"))
-    cands += [r"C:\mingw64\bin\gcc.exe", r"C:\msys64\ucrt64\bin\gcc.exe", r"C:\msys64\mingw64\bin\gcc.exe",
-              r"C:\w64devkit\bin\gcc.exe", r"C:\llvm-mingw\bin\gcc.exe"]
+    cands += glob.glob(os.path.join(TOOLS_DIR, "*", "*", "bin", "gcc.exe"))
+    cands += [
+        r"C:\mingw64\bin\gcc.exe", r"C:\mingw32\bin\gcc.exe", r"C:\MinGW\bin\gcc.exe",
+        r"C:\TDM-GCC-64\bin\gcc.exe", r"C:\TDM-GCC-32\bin\gcc.exe",
+        r"C:\msys64\ucrt64\bin\gcc.exe", r"C:\msys64\mingw64\bin\gcc.exe",
+        r"C:\msys64\clang64\bin\gcc.exe", r"C:\msys64\mingw32\bin\gcc.exe", r"C:\msys64\usr\bin\gcc.exe",
+        r"C:\w64devkit\bin\gcc.exe", r"C:\llvm-mingw\bin\gcc.exe",
+        r"C:\ProgramData\chocolatey\bin\gcc.exe",
+    ]
+    for root in (os.environ.get("ProgramFiles", r"C:\Program Files"), os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"), "C:\\"):
+        if root and os.path.isdir(root):
+            cands += glob.glob(os.path.join(root, "mingw*", "**", "bin", "gcc.exe"), recursive=True)
+            cands += glob.glob(os.path.join(root, "WinLibs*", "**", "bin", "gcc.exe"), recursive=True)
+            cands += glob.glob(os.path.join(root, "w64devkit*", "bin", "gcc.exe"))
     la = os.environ.get("LOCALAPPDATA", "")
     if la:
         cands += glob.glob(os.path.join(la, "Microsoft", "WinGet", "Packages", "*WinLibs*", "**", "bin", "gcc.exe"), recursive=True)
         cands += glob.glob(os.path.join(la, "Microsoft", "WinGet", "Packages", "*mingw*", "**", "bin", "gcc.exe"), recursive=True)
         cands += glob.glob(os.path.join(la, "Microsoft", "WinGet", "Packages", "*w64devkit*", "**", "bin", "gcc.exe"), recursive=True)
+        cands += glob.glob(os.path.join(la, "Microsoft", "WinGet", "Packages", "*MSYS2*", "**", "bin", "gcc.exe"), recursive=True)
         cands.append(os.path.join(la, "Microsoft", "WinGet", "Links", "gcc.exe"))
+        cands += glob.glob(os.path.join(la, "Programs", "*", "bin", "gcc.exe"))
+        cands += glob.glob(os.path.join(la, "Programs", "*", "*", "bin", "gcc.exe"))
     up = os.environ.get("USERPROFILE", "")
     if up:
         cands += glob.glob(os.path.join(up, "scoop", "apps", "mingw*", "current", "bin", "gcc.exe"))
+        cands += glob.glob(os.path.join(up, "scoop", "apps", "gcc*", "current", "bin", "gcc.exe"))
         cands.append(os.path.join(up, "scoop", "shims", "gcc.exe"))
-    cands += glob.glob(r"C:\ProgramData\chocolatey\lib\mingw\**\bin\gcc.exe", recursive=True)
+        cands += glob.glob(os.path.join(up, "mingw*", "bin", "gcc.exe"))
+        cands += glob.glob(os.path.join(up, "mingw*", "*", "bin", "gcc.exe"))
+        cands.append(os.path.join(up, "w64devkit", "bin", "gcc.exe"))
+    cands += glob.glob(r"C:\ProgramData\chocolatey\lib\mingw*\**\bin\gcc.exe", recursive=True)
+    cands += _win_registry_gcc_install_dirs()
     for c in cands:
-        if c and os.path.isfile(c):
-            return os.path.realpath(c)
+        r = _resolve_gcc_candidate(c)
+        if r:
+            return r
     return ""
 
 
 def ensure_gcc(cfg, log, cancel=lambda: False):
     """Trouve MinGW-w64 gcc.exe ou l'installe automatiquement (WinLibs portable dans build/tools/, repli winget)."""
+    def _activate(g):
+        if g and sys.platform.startswith("win"):
+            gd = os.path.dirname(g)
+            if gd.lower() not in os.environ.get("PATH", "").lower():
+                os.environ["PATH"] = gd + os.pathsep + os.environ.get("PATH", "")
+        return g
+
     gcc = find_gcc(cfg)
     if gcc:
-        return gcc
+        return _activate(gcc)
     log("Téléchargement du compilateur MinGW-w64 portable (WinLibs, première installation uniquement) ...")
     zip_path = os.path.join(TOOLS_DIR, "winlibs.zip")
     dl_err = ""
@@ -482,7 +617,7 @@ def ensure_gcc(cfg, log, cancel=lambda: False):
             pass
     gcc = find_gcc(cfg)
     if gcc:
-        return gcc
+        return _activate(gcc)
     if shutil.which("winget"):
         log("Installation du compilateur MinGW-w64 par winget ...")
         try:
@@ -498,7 +633,7 @@ def ensure_gcc(cfg, log, cancel=lambda: False):
             log("winget indisponible : " + str(e))
         gcc = find_gcc(cfg)
         if gcc:
-            return gcc
+            return _activate(gcc)
     raise PrepareError(
         "Compilateur MinGW-w64 (gcc.exe) introuvable et installation automatique impossible / "
         "MinGW-w64 compiler (gcc.exe) not found and automatic install failed. "

@@ -96,13 +96,21 @@ static inline __attribute__((always_inline)) uint32_t be32(const uint8_t* p) { u
 /* ======================================================================== textures */
 
 typedef struct { uint32_t addr; int fmt, w, h; uint32_t tlut_off, tlut_fmt; GLuint tex; uint64_t hash; uint64_t checked; int is_copy, wrap_s, wrap_t, mag, min, pending, mips; uint64_t psig; } TexEntry;
-#define MAX_TEX 4096
+#define MAX_TEX 8192
 static TexEntry texes[MAX_TEX];
 static unsigned tex_purges;
 static int tex_count;
+static GLuint dead_tex[MAX_TEX * 2];
+static int dead_tex_n;
+static void tex_drain_dead(void) {
+    if (dead_tex_n > 0) {
+        glDeleteTextures(dead_tex_n, dead_tex);
+        dead_tex_n = 0;
+    }
+}
 /* Index des textures par (adresse, largeur, hauteur), clés jamais modifiées après insertion : chaînes en ordre d'insertion, donc même
  * résultat que l'ancien parcours linéaire (« première entrée qui correspond »), qui coûtait ~5 % du fil GP en combat. */
-#define TEXH 8192
+#define TEXH 16384
 static int tex_head[TEXH], tex_next[MAX_TEX];   /* indice + 1 ; 0 = fin */
 static uint32_t tex_bucket(uint32_t addr, int w, int h) { return ((addr >> 5) * 2654435761u ^ (uint32_t)(w * 1031 + h) * 40503u) & (TEXH - 1); }
 static void tex_index_add(int i) {
@@ -196,7 +204,7 @@ static uint64_t hash_mem(const uint8_t* p, size_t n) {
 #define GL_READ_FRAMEBUFFER_BINDING 0x8CAA
 #endif
 typedef struct { uint32_t addr; size_t nbytes; TexEntry* e; int fmt, tw, th, intensity, active, hh; uint64_t armhash; } PendingCopy;
-#define MAX_PEND 64
+#define MAX_PEND 128
 static PendingCopy pend[MAX_PEND];
 static volatile int32_t pend_lk;   /* protège pend[].active entre le fil GP (armement/vidage) et la classification des fautes du fil CPU */
 static void pend_lock(void) { while (__atomic_exchange_n(&pend_lk, 1, __ATOMIC_ACQUIRE)) pbr_cpu_pause(); }
@@ -389,12 +397,25 @@ static void pend_arm(TexEntry* e, uint32_t addr, int fmt, int tw, int th, int in
     (void)page_still_pending; (void)efbm_page_hot; (void)note_cpu_read; (void)cpu_reads; (void)rearm_pg; (void)rearm_n; (void)g_norearm;
 #endif
 }
-static void pend_drop_all(void) {
-#ifdef _WIN32
-    for (int i = 0; i < MAX_PEND; i++) if (pend[i].active) { size_t len; uint8_t* pg = pend_pages(&pend[i], &len); DWORD old; VirtualProtect(pg, len, PAGE_READWRITE, &old); pend[i].active = 0; }
-#else
-    for (int i = 0; i < MAX_PEND; i++) pend[i].active = 0;
-#endif
+static void tex_purge(int defer_gl_delete) {
+    /* Vide proprement toutes les copies EFB en attente vers la RAM avant de libérer les textures GL,
+     * puis détruit les objets GL (en différé jusqu'à la fin d'image si la purge survient en cours de dessin). */
+    for (int i = 0; i < MAX_PEND; i++) if (pend[i].active) pend_flush(&pend[i]);
+    for (int i = 0; i < tex_count; i++) {
+        if (!texes[i].tex) continue;
+        if (defer_gl_delete && dead_tex_n < (int)(sizeof dead_tex / sizeof dead_tex[0])) {
+            dead_tex[dead_tex_n++] = texes[i].tex;
+        } else {
+            glDeleteTextures(1, &texes[i].tex);
+        }
+        texes[i].tex = 0;
+    }
+    if (!defer_gl_delete) tex_drain_dead();
+    tex_count = 0;
+    tex_purges++;
+    tex_index_clear();
+    gl_epoch++;
+    hle_log("[gl] cache de textures purge (%u, differe=%d)\n", tex_purges, defer_gl_delete);
 }
 
 static void rgb565(uint16_t v, uint8_t* o) { o[0] = (uint8_t)(((v >> 11) & 31) * 255 / 31); o[1] = (uint8_t)(((v >> 5) & 63) * 255 / 63); o[2] = (uint8_t)((v & 31) * 255 / 31); o[3] = 255; }
@@ -504,7 +525,7 @@ static TexEntry* find_texture(int unit, int* active_u, GLuint* bound_tex) {
     }
     if (e && e->hash == hsh) { e->checked = tex_stamp; goto params; }
     if (!e) {
-        if (tex_count >= MAX_TEX) { pend_drop_all(); tex_count = 0; tex_purges++; tex_index_clear(); }     /* purge brutale */
+        if (tex_count >= MAX_TEX) tex_purge(1);
         e = &texes[tex_count++];
         memset(e, 0, sizeof *e);
         e->addr = addr; e->w = w; e->h = h; e->fmt = fmt; e->tlut_off = toff; e->tlut_fmt = tfmt;
@@ -600,22 +621,50 @@ params:
 
 /* ======================================================================== TEV -> GLSL */
 
+#define PROG_KEY_MAX 52
 typedef struct {
-    uint32_t key[40]; int nkey; GLuint prog;
+    uint32_t key[PROG_KEY_MAX]; int nkey; GLuint prog;
+    uint64_t last_frame;
     uint8_t u_ac_set, u_konst_set, u_reg_set;
     uint32_t u_ac_val;
     int8_t u_flip_val[8];
     float u_konst_val[16], u_reg_val[16];
     GLint u_konst, u_reg, u_flip[8], u_acomp0, u_acomp1, u_alogic, u_aref0, u_aref1, u_tex, u_fog, u_fogcol, u_fogr, u_fogk, u_sc, u_indm, u_indsc;
 } Prog;
-#define MAX_PROG 8192
-#define PROG_HASH 32768                 /* puissance de 2 > 2 x MAX_PROG */
+#define MAX_PROG 16384
+#define PROG_HASH 65536                 /* puissance de 2 > 2 x MAX_PROG */
 static Prog progs[MAX_PROG];
 static int prog_count;
-static int16_t prog_hash[PROG_HASH];    /* indice + 1 ; 0 = vide */
-static unsigned prog_drops; static unsigned long long dc_in, dc_zero, dc_notri, dc_noprog, dc_issued;             /* dessins abandonnés faute de place dans le cache de programmes */
+static int32_t prog_hash[PROG_HASH];    /* indice + 1 ; 0 = vide */
+static unsigned prog_evictions; static unsigned long long dc_in, dc_zero, dc_notri, dc_noprog, dc_issued;
 static double prog_ms;   /* temps cumulé de compilation des programmes TEV */
 static uint32_t prog_key_hash(const uint32_t* key, int nk) { uint32_t h = 2166136261u; for (int i = 0; i < nk; i++) { h ^= key[i]; h *= 16777619u; h ^= h >> 15; } return h; }
+static void prog_evict_old(void) {
+    int kept = 0;
+    memset(prog_hash, 0, sizeof prog_hash);
+    uint64_t cutoff = frame_no > 2 ? frame_no - 2 : 0;
+    for (int i = 0; i < prog_count; i++) {
+        if (progs[i].last_frame >= cutoff && kept < MAX_PROG / 2) {
+            if (kept != i) progs[kept] = progs[i];
+            uint32_t h = prog_key_hash(progs[kept].key, progs[kept].nkey) & (PROG_HASH - 1);
+            while (prog_hash[h]) h = (h + 1) & (PROG_HASH - 1);
+            prog_hash[h] = kept + 1;
+            kept++;
+        } else if (progs[i].prog) {
+            glDeleteProgram(progs[i].prog);
+        }
+    }
+    if (kept >= MAX_PROG) {
+        for (int i = 0; i < kept; i++) if (progs[i].prog) glDeleteProgram(progs[i].prog);
+        memset(prog_hash, 0, sizeof prog_hash);
+        kept = 0;
+    }
+    prog_count = kept;
+    prog_evictions++;
+    glUseProgram(0);
+    gl_epoch++;
+    hle_log("[gl] cache de programmes TEV purge (%u) : %d programmes conserves\n", prog_evictions, prog_count);
+}
 
 static const char* VS =
     "#version 330 core\n"
@@ -759,18 +808,47 @@ static void shc_store(Prog* p) {
     free(buf);
 }
 static Prog* get_program(int nst) {
-    uint32_t key[40]; int nk = 0;
-    key[nk++] = (uint32_t)nst;
-    for (int s = 0; s < nst; s++) { key[nk++] = gx.bp[0xC0 + 2 * s]; key[nk++] = gx.bp[0xC1 + 2 * s]; }
-    for (int i = 0; i < (nst + 1) / 2; i++) key[nk++] = gx.bp[0x28 + i];
-    for (int i = 0; i < 8; i++) key[nk++] = gx.bp[0xF6 + i];
-    key[nk++] = ((gx.bp[0xF1] >> 20) & 15) | (((gx.bp[0xE8] >> 18) & 1) << 4);   /* brouillard : type, projection, ajustement de portee */
+    static int no_ind = -1; if (no_ind < 0) no_ind = getenv("PBR_NOIND") != NULL;   /* PBR_NOIND=1 : ignore les textures indirectes (comparaison) */
+    /* Clé canonique sans perte : n'inclut que les bits qui influencent réellement le GLSL généré
+     * (ignore les registres KSEL/TREF/indirects/brouillard d'étages inactifs qui saturaient le cache sur de longues sessions). */
+    uint32_t key[PROG_KEY_MAX]; int nk = 0;
+    uint32_t f1 = gx.bp[0xF1];
+    int ftype = (int)((f1 >> 21) & 7), fproj = (int)((f1 >> 20) & 1), frange = (int)((gx.bp[0xE8] >> 18) & 1);
+    uint32_t fog_key = ftype ? ((uint32_t)ftype | ((uint32_t)fproj << 3) | ((uint32_t)frange << 4)) : 0u;
+    key[nk++] = (uint32_t)nst | (fog_key << 5);
     int numind = (int)((gx.bp[0x00] >> 16) & 7);
-    key[nk++] = (uint32_t)numind;
-    if (numind) { key[nk++] = gx.bp[0x27]; for (int i = 0; i < nst && nk < 38; i++) key[nk++] = gx.bp[0x10 + i]; }   /* textures indirectes : references et commandes par etage */
+    for (int s = 0; s < nst; s++) {
+        uint32_t ce = gx.bp[0xC0 + 2 * s] & 0xFFFFFFu, ae = gx.bp[0xC1 + 2 * s] & 0xFFFFFFu;
+        uint32_t tr = gx.bp[0x28 + (s >> 1)], ks = gx.bp[0xF6 + (s >> 1)];
+        int odd = s & 1;
+        int tmap = (int)((tr >> (odd ? 12 : 0)) & 7), tcoord = (int)((tr >> (odd ? 15 : 3)) & 7);
+        int ten = (int)((tr >> (odd ? 18 : 6)) & 1), chan = (int)((tr >> (odd ? 19 : 7)) & 7);
+        int kc = (int)((ks >> (odd ? 14 : 4)) & 31), ka = (int)((ks >> (odd ? 19 : 9)) & 31);
+        int rsw = (int)(ae & 3), tsw = (int)((ae >> 2) & 3);
+        uint32_t swr_bits = 0u, swt_bits = 0u;
+        if (chan <= 1) swr_bits = (gx.bp[0xF6 + 2 * rsw] & 0xFu) | ((gx.bp[0xF6 + 2 * rsw + 1] & 0xFu) << 4);
+        if (ten) swt_bits = (gx.bp[0xF6 + 2 * tsw] & 0xFu) | ((gx.bp[0xF6 + 2 * tsw + 1] & 0xFu) << 4);
+        int use_kc = (((ce >> 12) & 15) == 14) || (((ce >> 8) & 15) == 14) || (((ce >> 4) & 15) == 14) || ((ce & 15) == 14);
+        int use_ka = (((ae >> 13) & 7) == 6) || (((ae >> 10) & 7) == 6) || (((ae >> 7) & 7) == 6) || (((ae >> 4) & 7) == 6);
+        uint32_t ind_c = 0u;
+        if (numind && ten && !no_ind) {
+            uint32_t ic = gx.bp[0x10 + s]; int imid = (int)((ic >> 9) & 15);
+            if (imid >= 1 && imid <= 3) {
+                uint32_t bt = ic & 3u, ifmt = (ic >> 2) & 3u, ibias = (ic >> 4) & 7u;
+                uint32_t iref = (gx.bp[0x27] >> (6u * bt)) & 0x3Fu;
+                ind_c = bt | (ifmt << 2) | (ibias << 4) | ((uint32_t)imid << 7) | (iref << 9);
+            }
+        }
+        uint32_t ch_c = (uint32_t)(chan <= 1 ? chan : 2);
+        uint32_t tm_c = ten ? (uint32_t)tmap : 0u, tc_c = ten ? (uint32_t)tcoord : 0u;
+        uint32_t kc_c = use_kc ? (uint32_t)kc : 0u, ka_c = use_ka ? (uint32_t)ka : 0u;
+        key[nk++] = ce | (swr_bits << 24);
+        key[nk++] = (ae & 0xFFFFF0u) | (ten ? 1u : 0u) | (ch_c << 1) | (swt_bits << 24);
+        key[nk++] = tm_c | (tc_c << 3) | (kc_c << 6) | (ka_c << 11) | (ind_c << 16);
+    }
     uint32_t ph = prog_key_hash(key, nk) & (PROG_HASH - 1);
-    for (uint32_t h = ph; prog_hash[h]; h = (h + 1) & (PROG_HASH - 1)) { Prog* q = &progs[prog_hash[h] - 1]; if (q->nkey == nk && !memcmp(q->key, key, (size_t)nk * 4)) return q; }
-    if (prog_count >= MAX_PROG) { if (prog_drops++ == 0) hle_log("[gl] cache de programmes TEV plein (%d) : dessins abandonnes\n", MAX_PROG); return NULL; }
+    for (uint32_t h = ph; prog_hash[h]; h = (h + 1) & (PROG_HASH - 1)) { Prog* q = &progs[prog_hash[h] - 1]; if (q->nkey == nk && !memcmp(q->key, key, (size_t)nk * 4)) { q->last_frame = frame_no; return q; } }
+    if (prog_count >= MAX_PROG) prog_evict_old();
     Prog* p = &progs[prog_count];
     memset(p, 0, sizeof *p); memcpy(p->key, key, (size_t)nk * 4); p->nkey = nk;
     uint64_t t0q_us = host_now_us();
@@ -809,7 +887,6 @@ static Prog* get_program(int nst) {
         swr[4] = swt[4] = 0;
         sb_add(" {\n");
         uint32_t ic = numind ? gx.bp[0x10 + s] : 0; int imid = (int)((ic >> 9) & 15);
-        static int no_ind = -1; if (no_ind < 0) no_ind = getenv("PBR_NOIND") != NULL;   /* PBR_NOIND=1 : ignore les textures indirectes (comparaison) */
         if (ten && imid >= 1 && imid <= 3 && !no_ind) {   /* etage indirect : decalage = matrice x (S,T,U) lus dans la texture indirecte (en texels de la texture de l'etage) */
             int bt = (int)(ic & 3), ifmt = (int)((ic >> 2) & 3), ibias = (int)((ic >> 4) & 7);
             int imap = (int)((gx.bp[0x27] >> (6 * bt)) & 7), icoord = (int)((gx.bp[0x27] >> (6 * bt + 3)) & 7);
@@ -896,12 +973,12 @@ static Prog* get_program(int nst) {
     }
     sb_add(tev_int ? " o_color=vec4(prev)/255.0;\n}\n" : " o_color=prev;\n}\n");
     GLuint vs = compile(GL_VERTEX_SHADER, VS), fs = compile(GL_FRAGMENT_SHADER, sb);
-    if (!vs || !fs) return NULL;
+    if (!vs || !fs) { if (vs) glDeleteShader(vs); if (fs) glDeleteShader(fs); return NULL; }
     p->prog = glCreateProgram();
     if (shc_f) pProgramParameteri(p->prog, 0x8257 /* GL_PROGRAM_BINARY_RETRIEVABLE_HINT */, 1);
     glAttachShader(p->prog, vs); glAttachShader(p->prog, fs); glLinkProgram(p->prog);
     GLint ok = 0; glGetProgramiv(p->prog, GL_LINK_STATUS, &ok);
-    if (!ok) { char log[2048]; glGetProgramInfoLog(p->prog, sizeof log, NULL, log); hle_log("[gl] erreur d'edition de liens : %s\n", log); return NULL; }
+    if (!ok) { char log[2048]; glGetProgramInfoLog(p->prog, sizeof log, NULL, log); hle_log("[gl] erreur d'edition de liens : %s\n", log); glDeleteProgram(p->prog); p->prog = 0; glDeleteShader(vs); glDeleteShader(fs); return NULL; }
     glDeleteShader(vs); glDeleteShader(fs);
     shc_store(p);
     prog_setup(p, ph);
@@ -909,6 +986,7 @@ static Prog* get_program(int nst) {
     return p;
 }
 static void prog_setup(Prog* p, uint32_t ph) {
+    p->last_frame = frame_no;
     p->u_konst = glGetUniformLocation(p->prog, "u_konst"); p->u_reg = glGetUniformLocation(p->prog, "u_reg");
     for (int i = 0; i < 8; i++) { char nm[24]; sprintf(nm, "u_flip[%d]", i); p->u_flip[i] = glGetUniformLocation(p->prog, nm); }
     p->u_acomp0 = glGetUniformLocation(p->prog, "u_acomp0");
@@ -924,7 +1002,7 @@ static void prog_setup(Prog* p, uint32_t ph) {
     GLint units[8] = { 0, 1, 2, 3, 4, 5, 6, 7 };
     glUniform1iv(p->u_tex, 8, units);
     gl_epoch++;
-    { uint32_t h = ph; while (prog_hash[h]) h = (h + 1) & (PROG_HASH - 1); prog_hash[h] = (int16_t)(prog_count + 1); }
+    { uint32_t h = ph; while (prog_hash[h]) h = (h + 1) & (PROG_HASH - 1); prog_hash[h] = prog_count + 1; }
     prog_count++;
 }
 
@@ -1934,7 +2012,7 @@ void gxr_perf_log(void) {
     double r = tsc_per_ms();
     g_last_draw_ms = (float)(t_total_draw / (r * 60.0));
     hle_log("[perf] gxr_draw total %.0f ms (sommets %.0f ms, GL %.0f ms) depuis le dernier point ; etats reutilises %llu (cumul)\n", t_total_draw / r, t_build / r, t_gl / r, state_skips);
-    hle_log("[perf] textures en cache : %d / %d, purges : %u ; programmes TEV : %d (compilation %.0f ms cumul)\n", tex_count, MAX_TEX, tex_purges, prog_count, prog_ms);
+    hle_log("[perf] textures en cache : %d / %d, purges : %u ; programmes TEV : %d / %d (purges %u, compilation %.0f ms cumul)\n", tex_count, MAX_TEX, tex_purges, prog_count, MAX_PROG, prog_evictions, prog_ms);
     hle_log("[perf] dessins : recus %llu, sans sommet %llu, sans triangle %llu, sans programme %llu, emis %llu (cumul)\n", dc_in, dc_zero, dc_notri, dc_noprog, dc_issued);
     t_build = t_gl = t_total_draw = 0;
     { extern unsigned long long g_gpidle_tsc, g_swap_tsc;   /* fil GP : attente de travail (CPU en retard) et blocage dans SwapBuffers (GPU en retard) */
@@ -2436,6 +2514,8 @@ static void efb_copy(uint32_t val) {
             }
             if (need_aux && xfb_have_prev) flow_update();
             frame_ready = 1; frame_no++; tex_stamp++;
+            tex_drain_dead();
+            if (tex_count >= (MAX_TEX * 7) / 8) tex_purge(0);
         }
     } else {
         int tw = half ? w / 2 : w, th = half ? h / 2 : h; if (tw < 1) tw = 1; if (th < 1) th = 1;
@@ -2444,7 +2524,7 @@ static void efb_copy(uint32_t val) {
         TexEntry* e = NULL;
         for (int j = tex_head[tex_bucket(addr, tw, th)]; j; j = tex_next[j - 1]) if (texes[j - 1].addr == addr && texes[j - 1].w == tw && texes[j - 1].h == th) { e = &texes[j - 1]; break; }
         if (!e) {
-            if (tex_count >= MAX_TEX) { pend_drop_all(); tex_count = 0; tex_purges++; tex_index_clear(); }
+            if (tex_count >= MAX_TEX) tex_purge(0);
             e = &texes[tex_count++]; memset(e, 0, sizeof *e); e->addr = addr; e->w = tw; e->h = th; e->fmt = rfmt;
             tex_index_add(tex_count - 1);
             glGenTextures(1, &e->tex);
@@ -3325,7 +3405,7 @@ void gxr_blit_interp(int w, int h, float alpha) {
 }
 
 static uint32_t shc_tag(void) {
-    char t[1024]; snprintf(t, sizeof t, "PBRSHC1|%s|%s|%s|%s %s|%d", (const char*)glGetString(0x1F01), (const char*)glGetString(0x1F02), VS, __DATE__, __TIME__, getenv("PBR_TEVFLOAT") ? 1 : 0);
+    char t[1024]; snprintf(t, sizeof t, "PBRSHC2|%s|%s|%s|%s %s|%d|%d", (const char*)glGetString(0x1F01), (const char*)glGetString(0x1F02), VS, __DATE__, __TIME__, getenv("PBR_TEVFLOAT") ? 1 : 0, getenv("PBR_NOIND") ? 1 : 0);
     return prog_key_hash((const uint32_t*)t, (int)(strlen(t) / 4));
 }
 static void shc_open(void) {
@@ -3364,7 +3444,7 @@ static void shc_open(void) {
     if (fread(ftag, 4, 2, f) == 2 && ftag[0] == 0x32485350u && ftag[1] == tag) {
         good = 8;
         uint32_t hd[4];
-        while (fread(hd, 4, 4, f) == 4 && hd[0] > 0 && hd[0] <= 40 && hd[2] > 0 && hd[2] < (1u << 24) && prog_count < MAX_PROG) {
+        while (fread(hd, 4, 4, f) == 4 && hd[0] > 0 && hd[0] <= PROG_KEY_MAX && hd[2] > 0 && hd[2] < (1u << 24) && prog_count < MAX_PROG) {
             Prog* p = &progs[prog_count]; memset(p, 0, sizeof *p);
             if (fread(p->key, 4, hd[0], f) != hd[0]) break;
             uint8_t* buf = (uint8_t*)malloc(hd[2]); if (!buf || fread(buf, 1, hd[2], f) != hd[2]) { free(buf); break; }

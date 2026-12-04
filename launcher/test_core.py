@@ -549,6 +549,38 @@ class Tests(unittest.TestCase):
             self.assertIn(st_code, ("ok", "warn", "err"))
             self.assertTrue(bool(name))
 
+    def test_v16_find_gcc_registry_and_folder_paths(self):
+        fake_root = os.path.join(self.t, "CustomMinGW")
+        fake_bin = os.path.join(fake_root, "bin")
+        os.makedirs(fake_bin, exist_ok=True)
+        exe_name = "gcc.exe" if sys.platform.startswith("win") else "gcc"
+        fake_gcc = os.path.join(fake_bin, exe_name)
+        with open(fake_gcc, "wb") as f:
+            f.write(b"MZ")
+        real_gcc = os.path.realpath(fake_gcc)
+
+        # Résolution d'un dossier racine ou bin/ passé dans cfg["gcc"] ou PBR_GCC
+        self.assertEqual(core._resolve_gcc_candidate(fake_root), real_gcc)
+        self.assertEqual(core._resolve_gcc_candidate(fake_bin), real_gcc)
+        self.assertEqual(core._resolve_gcc_candidate('"' + fake_gcc + '"'), real_gcc)
+        self.assertEqual(core.find_gcc({"gcc": fake_root}), real_gcc)
+        with mock.patch.dict(os.environ, {"PBR_GCC": fake_bin}):
+            self.assertEqual(core.find_gcc({}), real_gcc)
+
+        # Détection via PATH du Registre Windows (installé après démarrage du lanceur) et Uninstall
+        if sys.platform.startswith("win"):
+            with mock.patch.dict(os.environ, {"PBR_GCC": ""}), \
+                 mock.patch.object(core.shutil, "which", return_value=None), \
+                 mock.patch.object(core, "_win_registry_path_dirs", return_value=[fake_bin]), \
+                 mock.patch.object(core, "_win_registry_gcc_install_dirs", return_value=[]):
+                self.assertEqual(core.find_gcc({}), real_gcc)
+            with mock.patch.dict(os.environ, {"PBR_GCC": ""}), \
+                 mock.patch.object(core.shutil, "which", return_value=None), \
+                 mock.patch.object(core, "_win_registry_path_dirs", return_value=[]), \
+                 mock.patch.object(core, "_win_registry_gcc_install_dirs", return_value=[fake_root]):
+                # Vérifie que _resolve_gcc_candidate résout bien le dossier retourné par Uninstall
+                self.assertEqual(core._resolve_gcc_candidate(fake_root), real_gcc)
+
 
 if __name__ == "__main__":
     unittest.main()

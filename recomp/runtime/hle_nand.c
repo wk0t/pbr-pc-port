@@ -150,13 +150,22 @@ static int nand_readdir(const char* path, uint32_t names, uint32_t count_ptr) {
 #ifdef _WIN32
     char pat[520];
     snprintf(pat, sizeof pat, "%s\\*", hp);
-    WIN32_FIND_DATAA fd; HANDLE h = FindFirstFileA(pat, &fd);
+    wchar_t wpat[520];
+    int wn = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, pat, -1, wpat, 520);
+    if (wn <= 0) wn = MultiByteToWideChar(CP_ACP, 0, pat, -1, wpat, 520);
+    WIN32_FIND_DATAW fd; HANDLE h = wn > 0 ? FindFirstFileW(wpat, &fd) : INVALID_HANDLE_VALUE;
     if (h != INVALID_HANDLE_VALUE) {
         do {
-            if (!strcmp(fd.cFileName, ".") || !strcmp(fd.cFileName, "..")) continue;
-            if (names && n < max) { memset(PPC_MEM(names + n * 13), 0, 13); memcpy(PPC_MEM(names + n * 13), fd.cFileName, strlen(fd.cFileName) > 12 ? 12 : strlen(fd.cFileName)); }
+            char fn[260];
+            WideCharToMultiByte(CP_UTF8, 0, fd.cFileName, -1, fn, sizeof fn, NULL, NULL);
+            if (!strcmp(fn, ".") || !strcmp(fn, "..")) continue;
+            if (names && n < max) {
+                size_t fl = strlen(fn);
+                memset(PPC_MEM(names + n * 13), 0, 13);
+                memcpy(PPC_MEM(names + n * 13), fn, fl > 12 ? 12 : fl);
+            }
             n++;
-        } while (FindNextFileA(h, &fd));
+        } while (FindNextFileW(h, &fd));
         FindClose(h);
     }
 #else

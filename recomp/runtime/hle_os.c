@@ -15,8 +15,8 @@ typedef pbr_fiber_t* os_fiber_t;
 #include <stdlib.h>
 #include "hle.h"
 
-#define MAX_THREADS 128
-#define MAX_EVENTS 512
+#define MAX_THREADS 256
+#define MAX_EVENTS 2048
 
 enum { TS_FREE = 0, TS_READY = 1, TS_RUN = 2, TS_WAIT = 4, TS_DEAD = 8 };
 
@@ -276,6 +276,21 @@ static hthread* find_thread(uint32_t addr) {
 }
 static hthread* alloc_thread(void) {
     for (int i = 0; i < MAX_THREADS; i++) if (threads[i].state == TS_FREE) { memset(&threads[i], 0, sizeof threads[i]); if (i + 1 > thr_hi) thr_hi = i + 1; return &threads[i]; }
+    /* Réutilisation des fibres de threads terminés (en priorité les threads détachés) pour éviter l'épuisement sur les longues sessions. */
+    for (int pass = 0; pass < 2; pass++) {
+        for (int i = 0; i < MAX_THREADS; i++) {
+            if (threads[i].state == TS_DEAD && &threads[i] != cur && (pass == 1 || threads[i].detached)) {
+#ifdef _WIN32
+                if (threads[i].fiber) DeleteFiber(threads[i].fiber);
+#else
+                if (threads[i].fiber) pbr_fiber_destroy(threads[i].fiber);
+#endif
+                memset(&threads[i], 0, sizeof threads[i]);
+                if (i + 1 > thr_hi) thr_hi = i + 1;
+                return &threads[i];
+            }
+        }
+    }
     hle_log("trop de threads\n"); hle_log_flush(); abort();
 }
 

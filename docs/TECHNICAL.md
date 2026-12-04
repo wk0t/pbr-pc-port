@@ -36,6 +36,8 @@
 
 ## Renderer notes (lessons)
 
+- **Canonical TEV keys & cache safety (v1.6).** Hashing raw BP registers caused unused stage/fog/indirect/swap registers to multiply identical shaders over multi-hour sessions until hitting the cache cap (`8192`). Canonicalizing the key (`PBRSHC2|`) cuts shaders by **88.2%** (`692 → 82` over a full battle), backed by `16,384` slots + LRU eviction (`prog_evict_old`) and leak-free deferred texture purging (`tex_purge`, `8192` slots).
+- **Wii AX DSP `ZeroBuffer` wrap (v1.6).** `nw4r::snd::detail::AxVoice::IsPlayFinished()` does not check `pb.state == 0`; it checks exclusively whether `pb.addr.currentAddress` (`pb + 0x7A`) has wrapped into `ZeroBuffer` (`pb + 0x72`, `loop_addr`). Real Wii AX DSP microcode always sets `cur = lp` when `cur >= end` even for non-looping voices (`loop == 0`); matching that behavior restores multi-clip announcer commentary and eliminates battle audio wait timeouts.
 - **Depth clamping.** GX saturates depth instead of clipping at the far plane. The game clears depth with a quad placed exactly on the far plane before the floating 3D HP gauge; without `GL_DEPTH_CLAMP` OpenGL clipped it (z/w = 1.0000001) and the gauge failed the depth test.
 - **EFB copy formats are not texture formats.** Copy codes A8/R8/G8/B8 (7–10) are read back as I8 textures, RG8/GB8 (11–12) as IA8 (first channel in alpha). Codes 9 and 11 are depth copies only when the EFB pixel format is Z24 (as in Dolphin).
 - **Wii physical addresses** keep the MEM2 bit (mask `0x1FFFFFFF`) for vertex arrays and display lists.

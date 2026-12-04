@@ -289,7 +289,11 @@ static int dvd_read(uint32_t fi, uint32_t buf, uint32_t len, uint32_t off) {
     FILE* f = pbr_fopen(dvd_entries[id].path, "rb");
     if (!f) return -1;
     int got = 0;
-    if (fseek(f, (long)off, SEEK_SET) == 0) got = (int)fread(PPC_MEM(buf), 1, len, f);
+#ifdef _WIN32
+    if (_fseeki64(f, (long long)off, SEEK_SET) == 0) got = (int)fread(PPC_MEM(buf), 1, len, f);
+#else
+    if (fseeko(f, (off_t)off, SEEK_SET) == 0) got = (int)fread(PPC_MEM(buf), 1, len, f);
+#endif
     fclose(f);
     if (got < (int)len && got >= 0) memset(PPC_MEM(buf) + got, 0, len - (uint32_t)got);
     return (int)len < got ? (int)len : (got > 0 ? (int)len : got);
@@ -321,8 +325,33 @@ HLE(DVDReadAsyncPrio) {
 }
 HLE(DVDGetCommandBlockStatus) { RET(rd32(ARG(0) + 0x0C)); }
 HLE(DVDGetDriveStatus) { RET(0); }
-HLE(DVDCancel) { RET(0); }
-HLE(DVDCancelAsync) { RET(1); }
+static void dvd_cancel_complete(void* p) {
+    dvd_done* d = (dvd_done*)p;
+    uint32_t cb = d->cb, fi = d->fi;
+    d->cb = 0; d->fi = 0;
+    if (cb) irq_call(cb, 0, fi, 0);
+}
+static void dvd_cancel_block(uint32_t fi) {
+    if (!fi) return;
+    for (int i = 0; i < 256; i++) if (dvd_pending[i].fi == fi) {
+        sched_unpost(dvd_complete, &dvd_pending[i]);
+        dvd_pending[i].cb = 0; dvd_pending[i].fi = 0;
+    }
+    wr32(fi + 0x0C, 10);         /* DVD_STATE_CANCELED */
+}
+HLE(DVDCancel) { dvd_cancel_block(ARG(0)); RET(0); }
+HLE(DVDCancelAsync) {
+    uint32_t fi = ARG(0), cb = ARG(1);
+    dvd_cancel_block(fi);
+    if (cb) {
+        for (int i = 0; i < 256; i++) if (!dvd_pending[i].fi) {
+            dvd_pending[i] = (dvd_done){ cb, fi, 0 };
+            sched_post(host_now_us() + 100, dvd_cancel_complete, &dvd_pending[i]);
+            break;
+        }
+    }
+    RET(1);
+}
 HLE(DVDSetAutoInvalidation) { RET(1); }
 HLE(DVDResume) { RET(1); }
 HLE(DVDGetCurrentDiskID) { RET(0x80000000u); }
