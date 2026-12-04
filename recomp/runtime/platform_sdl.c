@@ -400,6 +400,7 @@ static void save_screenshot_png(int w, int h) {
 
 void platform_present_interp(float alpha) {
     if (!win) return;
+    { extern void gxr_sync(void); gxr_sync(); }
     SDL_GL_GetDrawableSize(win, &win_w, &win_h);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glDisable(GL_SCISSOR_TEST); glColorMask(1, 1, 1, 1);

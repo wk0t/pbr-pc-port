@@ -243,17 +243,34 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
         mouse_seen = 0;
         return 0;
     }
-    case WM_SETCURSOR: if (LOWORD(l) == HTCLIENT && !g_menu_open && !g_set.oscursor) { SetCursor(NULL); return TRUE; } break;   /* le jeu dessine son propre curseur (Poké Ball) */
+    case WM_SETCURSOR:
+        if (LOWORD(l) == HTCLIENT) {
+            int hide = !g_menu_open && !g_bg_paused && !g_set.oscursor;
+            if (hide) {
+                int x0, y0, dw, dh;
+                platform_display_rect(win_w, win_h, &x0, &y0, &dw, &dh);
+                if (!mouse_seen || mouse_x < x0 || mouse_x > x0 + dw || mouse_y < y0 || mouse_y > y0 + dh) hide = 0;
+            }
+            SetCursor(hide ? NULL : LoadCursor(NULL, IDC_ARROW));
+            return TRUE;
+        }
+        break;
     case WM_ACTIVATEAPP:
         g_bg_paused = !w && g_set.bgpause;
         g_bg_muted = !w && g_set.bgmute;
         update_clip_cursor();
+        if (w) {
+            POINT pt;
+            if (GetCursorPos(&pt) && ScreenToClient(h, &pt) && pt.x >= 0 && pt.y >= 0 && pt.x < win_w && pt.y < win_h) {
+                mouse_x = pt.x; mouse_y = pt.y; mouse_seen = 1;
+            }
+        }
         return 0;
-    case WM_LBUTTONDOWN: platform_keys[1] = 1; platform_latch[1] = 1; SetCapture(h); return 0;
+    case WM_LBUTTONDOWN: mouse_x = (short)LOWORD(l); mouse_y = (short)HIWORD(l); mouse_seen = 1; platform_keys[1] = 1; platform_latch[1] = 1; SetCapture(h); return 0;
     case WM_LBUTTONUP: platform_keys[1] = 0; if (!platform_keys[2] && !platform_keys[4]) ReleaseCapture(); return 0;
-    case WM_RBUTTONDOWN: platform_keys[2] = 1; platform_latch[2] = 1; SetCapture(h); return 0;
+    case WM_RBUTTONDOWN: mouse_x = (short)LOWORD(l); mouse_y = (short)HIWORD(l); mouse_seen = 1; platform_keys[2] = 1; platform_latch[2] = 1; SetCapture(h); return 0;
     case WM_RBUTTONUP: platform_keys[2] = 0; if (!platform_keys[1] && !platform_keys[4]) ReleaseCapture(); return 0;
-    case WM_MBUTTONDOWN: platform_keys[4] = 1; platform_latch[4] = 1; return 0;   /* molette cliquée = B aussi (VK_MBUTTON = 4) */
+    case WM_MBUTTONDOWN: mouse_x = (short)LOWORD(l); mouse_y = (short)HIWORD(l); mouse_seen = 1; platform_keys[4] = 1; platform_latch[4] = 1; return 0;   /* molette cliquée = B aussi (VK_MBUTTON = 4) */
     case WM_MBUTTONUP: platform_keys[4] = 0; return 0;
     case WM_MOUSEWHEEL: wheel_ticks += GET_WHEEL_DELTA_WPARAM(w) / WHEEL_DELTA; return 0;
     case WM_KILLFOCUS: memset(platform_keys, 0, sizeof platform_keys); memset(platform_latch, 0, sizeof platform_latch); return 0;
@@ -331,13 +348,37 @@ unsigned platform_presented_count(void) { static int last; unsigned d = (unsigne
 
 void platform_poll(void) {
     if (req_fs >= 0) { int want = req_fs; req_fs = -1; if (want != fullscreen) toggle_fullscreen(); }
-    static int prev_clip = -1, prev_menu = -1;
+    static int prev_clip = -1, prev_menu = -1, prev_hide = -1;
     if (prev_clip != g_set.clipcursor || prev_menu != (int)g_menu_open) {
         prev_clip = g_set.clipcursor; prev_menu = (int)g_menu_open;
         update_clip_cursor();
     }
     MSG msg;
     while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE)) { TranslateMessage(&msg); DispatchMessageA(&msg); }
+    /* Synchronise la position souris même au démarrage plein écran / après clic ou Alt+Tab sans mouvement,
+     * et rafraîchit immédiatement le curseur Windows quand F1, la pause ou l'option oscursor change. */
+    if (hwnd && g_show_window && !IsIconic(hwnd) && GetForegroundWindow() == hwnd) {
+        POINT pt;
+        if (GetCursorPos(&pt)) {
+            HWND over = WindowFromPoint(pt);
+            POINT cl = pt;
+            if (ScreenToClient(hwnd, &cl) && cl.x >= 0 && cl.y >= 0 && cl.x < win_w && cl.y < win_h && (over == hwnd || GetCapture() == hwnd || fullscreen)) {
+                mouse_x = cl.x; mouse_y = cl.y; mouse_seen = 1;
+            }
+            int hide = !g_menu_open && !g_bg_paused && !g_set.oscursor && mouse_seen;
+            if (hide) {
+                int x0, y0, dw, dh;
+                platform_display_rect(win_w, win_h, &x0, &y0, &dw, &dh);
+                if (mouse_x < x0 || mouse_x > x0 + dw || mouse_y < y0 || mouse_y > y0 + dh) hide = 0;
+            }
+            if (prev_hide != hide) {
+                prev_hide = hide;
+                if (over == hwnd || fullscreen) SetCursor(hide ? NULL : LoadCursor(NULL, IDC_ARROW));
+            }
+        }
+    } else {
+        prev_hide = -1;
+    }
 }
 
 void platform_window_size(int* w, int* h) { *w = win_w; *h = win_h; }
@@ -394,6 +435,8 @@ static void save_screenshot_png(int w, int h) {
 /* Présentation d'une image intermédiaire générée par flux optique GPU (> 60 i/s) sans incrémenter la logique Wii. */
 void platform_present_interp(float alpha) {
     if (!hdc || !hwnd || IsIconic(hwnd)) return;
+    /* IMPORTANT : vider les dessins EFB en attente (ex. curseur Poké Ball en fin d'image) AVANT de basculer sur le framebuffer 0 ! */
+    { extern void gxr_sync(void); gxr_sync(); }
     RECT cr;
     if (GetClientRect(hwnd, &cr) && cr.right > 0 && cr.bottom > 0) { win_w = cr.right; win_h = cr.bottom; }
     glBindFramebuffer(GL_FRAMEBUFFER, 0);

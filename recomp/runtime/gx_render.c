@@ -3299,12 +3299,13 @@ void gxr_blit_to_screen(int w, int h) {
     g_prev_dc_issued = dc_issued;
     present_tex_to_screen(xfb_tex, w, h);
     frame_ready = 0;
+    gl_epoch++;
 }
 
 /* Synthèse d'une image intermédiaire à t = alpha ∈ [0,1] entre xfb_prev_tex et xfb_tex par flux optique GPU. */
 void gxr_blit_interp(int w, int h, float alpha) {
     gl_sync();
-    if (!gxr_can_interp() || !flow_ready) { present_tex_to_screen(xfb_tex, w, h); return; }
+    if (!gxr_can_interp() || !flow_ready) { present_tex_to_screen(xfb_tex, w, h); gl_epoch++; return; }
     if (alpha < 0.0f) alpha = 0.0f;
     if (alpha > 1.0f) alpha = 1.0f;
     glBindFramebuffer(GL_FRAMEBUFFER, xfb_interp_fbo);

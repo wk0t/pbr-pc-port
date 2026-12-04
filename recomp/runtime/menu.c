@@ -542,7 +542,7 @@ static unsigned long long held_since[256]; static int pad_prev;
 static unsigned long long close_us;
 static void close_menu(void) {
     g_menu_open = 0; g_paused = 0; g_input_blocked = 2; show_help = 0;
-    close_us = host_now_us();
+    close_us = menu_real_us();
     memset(held_since, 0, sizeof held_since);
     memset(platform_latch, 0, sizeof platform_latch);
     pad_prev = 0;
@@ -883,7 +883,7 @@ void menu_present(int w, int h) {
         static const uint8_t used[] = { 0x1B, 0x0D, 0x20, 0x25, 0x26, 0x27, 0x28, 1, 2, 4 };
         int any = 0; for (size_t i = 0; i < sizeof used; i++) any |= platform_keys[used[i]];
         unsigned short pb2 = 0; if (input_pad0_raw(&pb2)) any |= (pb2 & 0xF03F) != 0;
-        if (!any || (close_us && host_now_us() - close_us > 400000ULL)) g_input_blocked = 0;
+        if (!any || (close_us && menu_real_us() - close_us > 400000ULL)) g_input_blocked = 0;
     }
 
     int fps_on = g_paused ? 0 : g_set.show_fps;
