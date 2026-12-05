@@ -40,7 +40,7 @@ Optional: **Profile-guided optimisation** adds about 35 minutes once and saves a
 
 Click **PLAY** [JOUER]. The launcher minimises itself while you play (can be disabled in **Advanced**). Close the game window or press Alt+F4 to quit; your settings are saved.
 
-## 5. Launcher options (v1.6.0)
+## 5. Launcher options (v1.6.1)
 
 Use **`Ctrl+F`** in the sidebar search bar to jump instantly to any of the 54 settings across all 10 sections. The **Home** page includes a **Hardware Advisor** that recommends a profile for your CPU/GPU.
 

@@ -41,7 +41,7 @@ PAD_SOURCES = ([("Aucun", "none")]
                   for d in ("+", "-")]
                + [("Gâchette gauche (LT)", "lt"), ("Gâchette droite (RT)", "rt")])
 
-VERSION = "1.6.0"   # version du portage (lanceur + paquet) ; package.py la lit pour les informations de version de l'exe
+VERSION = "1.6.1"   # version du portage (lanceur + paquet) ; package.py la lit pour les informations de version de l'exe
 
 GAME_ID = "RPBP01"
 DOL_SHA1 = "ffcd539d239722b8bb27e45c9ad4aacc818c8933"                   # main.dol de RPBP01 (recomp/dol.py)

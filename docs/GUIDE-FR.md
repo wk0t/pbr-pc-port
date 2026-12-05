@@ -40,7 +40,7 @@ Facultatif : **Optimisation guidée par profil**, environ 35 minutes une seule f
 
 Cliquez sur **JOUER**. Le lanceur se réduit pendant la partie (désactivable dans **Avancé**). Fermez la fenêtre du jeu ou faites Alt+F4 pour quitter ; vos réglages sont enregistrés.
 
-## 5. Options du lanceur (v1.6.0)
+## 5. Options du lanceur (v1.6.1)
 
 Utilisez **`Ctrl+F`** dans la barre de recherche latérale pour accéder instantanément à n'importe lequel des 54 réglages répartis sur 10 sections. L'**Accueil** inclut un **Conseiller matériel** qui propose en un clic le préréglage adapté à votre PC.
 

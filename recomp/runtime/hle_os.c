@@ -274,17 +274,22 @@ static hthread* find_thread(uint32_t addr) {
     }
     return dead;
 }
+static void thread_free_fiber(hthread* t) {
+    if (!t->fiber) return;
+#ifdef _WIN32
+    DeleteFiber(t->fiber);
+#else
+    pbr_fiber_destroy(t->fiber);
+#endif
+    t->fiber = NULL;
+}
 static hthread* alloc_thread(void) {
     for (int i = 0; i < MAX_THREADS; i++) if (threads[i].state == TS_FREE) { memset(&threads[i], 0, sizeof threads[i]); if (i + 1 > thr_hi) thr_hi = i + 1; return &threads[i]; }
     /* Réutilisation des fibres de threads terminés (en priorité les threads détachés) pour éviter l'épuisement sur les longues sessions. */
     for (int pass = 0; pass < 2; pass++) {
         for (int i = 0; i < MAX_THREADS; i++) {
             if (threads[i].state == TS_DEAD && &threads[i] != cur && (pass == 1 || threads[i].detached)) {
-#ifdef _WIN32
-                if (threads[i].fiber) DeleteFiber(threads[i].fiber);
-#else
-                if (threads[i].fiber) pbr_fiber_destroy(threads[i].fiber);
-#endif
+                thread_free_fiber(&threads[i]);
                 memset(&threads[i], 0, sizeof threads[i]);
                 if (i + 1 > thr_hi) thr_hi = i + 1;
                 return &threads[i];
@@ -545,7 +550,7 @@ void sched_run(uint32_t main_entry, uint32_t main_addr, uint32_t stack_top) {
     t->addr = main_addr; t->prio = 16; t->entry = main_entry;
     t->ctx.r[1] = stack_top; t->ctx.msr = 0x8000;
 #ifdef _WIN32
-    t->fiber = CreateFiber(32u << 20, thread_proc, t);
+    t->fiber = CreateFiberEx(256u << 10, 16u << 20, 0, thread_proc, t);
 #else
     t->fiber = pbr_fiber_create(8u << 20, thread_proc, t);
 #endif
@@ -565,6 +570,10 @@ void sched_run(uint32_t main_entry, uint32_t main_addr, uint32_t stack_top) {
             pbr_fiber_switch(host_fiber, n->fiber);
 #endif
             cur = NULL;
+            if (n->state == TS_DEAD) {
+                thread_free_fiber(n);
+                if (n->detached) n->state = TS_FREE;
+            }
             continue;
         }
         uint64_t next = ~0ull; int any = 0;
@@ -630,11 +639,7 @@ HLE(OSCreateThread) {
     uint32_t attr = ARG(6);
     /* L'espace OSThread d'un thread terminé peut être réutilisé : on libère l'ancien enregistrement. */
     for (int i = 0; i < MAX_THREADS; i++) if (threads[i].state == TS_DEAD && threads[i].addr == addr && &threads[i] != cur) {
-#ifdef _WIN32
-        if (threads[i].fiber) DeleteFiber(threads[i].fiber);
-#else
-        if (threads[i].fiber) pbr_fiber_destroy(threads[i].fiber);
-#endif
+        thread_free_fiber(&threads[i]);
         threads[i].state = TS_FREE;
     }
     hthread* t = alloc_thread();
@@ -642,7 +647,7 @@ HLE(OSCreateThread) {
     t->addr = addr; t->entry = entry; t->param = param; t->prio = prio; t->suspend = 1; t->detached = attr & 1;
     t->ctx.r[1] = stack - 8; t->ctx.r[2] = c->r[2]; t->ctx.r[13] = c->r[13]; t->ctx.msr = 0x8000;
 #ifdef _WIN32
-    t->fiber = CreateFiber(4u << 20, thread_proc, t);
+    t->fiber = CreateFiberEx(64u << 10, 4u << 20, 0, thread_proc, t);
 #else
     t->fiber = pbr_fiber_create(4u << 20, thread_proc, t);
 #endif
@@ -687,6 +692,8 @@ HLE(OSCancelThread) {
     if (!t) return;
     if (t == cur) { hle_OSExitThread(c); return; }
     t->state = TS_DEAD; wr16(t->addr + T_STATE, 8);
+    thread_free_fiber(t);
+    if (t->detached) t->state = TS_FREE;
     sched_wake_key(t->addr | 1);
 }
 
@@ -696,6 +703,8 @@ HLE(OSJoinThread) {
     if (!t) { RET(0); return; }
     while (t->state != TS_DEAD) sched_wait_key(t->addr | 1);
     if (outp) wr32(outp, t->retval);
+    thread_free_fiber(t);
+    t->state = TS_FREE;
     RET(1);
 }
 

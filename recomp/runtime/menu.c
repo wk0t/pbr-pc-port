@@ -1,4 +1,4 @@
-/* Menu en jeu v1.6 (F1, ou Retour + Démarrer sur une manette) : interface à 7 onglets horizontaux,
+/* Menu en jeu v1.6.1 (F1, ou Retour + Démarrer sur une manette) : interface à 7 onglets horizontaux,
  * descriptions contextuelles, notifications toast, et HUD de télémétrie avec graphe de temps d'image 60 trames.
  * Réglages persistants partagés avec le lanceur dans pbr-settings.cfg. */
 #define _CRT_SECURE_NO_WARNINGS
@@ -706,7 +706,7 @@ static void draw_menu(float sc, float ox, float oy, int w, int h) {
     rect(PX0, PY0, PW, PH, 0x141824F5);
     rect(PX0, PY0, PW, 4, 0xFFCB05FF);
     rect(PX0, PY0 + PH - 2, PW, 2, 0x2A3248FF);
-    text(PX0 + 24, PY0 + 18, "Pokémon Battle Revolution - Réglages v1.6", 22, 0xF5F7FAFF);
+    text(PX0 + 24, PY0 + 18, "Pokémon Battle Revolution - Réglages v1.6.1", 22, 0xF5F7FAFF);
     const char* hint = "Tab / Q-E : onglets  |  Flèches : régler  |  F1 / Échap : fermer";
     text(PX0 + PW - 24 - text_w(hint, 13), PY0 + 24, hint, 13, 0x8F98B2FF);
 

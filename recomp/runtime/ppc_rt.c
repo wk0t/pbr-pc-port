@@ -14,34 +14,72 @@
 
 #define PPC_MEM_SIZE 0x20000000u
 #define PPC_TEXT_BASE 0x80000000u
-#define PPC_TEXT_WORDS (0x00800000u / 4)   /* 0x80000000..0x80800000 */
+#define PPC_TEXT_WORDS (0x00800000u / 4)   /* 0x80000000..0x80800000 (borne maximale) */
 
 uint8_t* ppc_mem;
 static ppc_fn* ppc_table;
+static uint32_t ppc_table_len;
 extern const struct { uint32_t addr; ppc_fn fn; } ppc_fn_list[];
 extern const size_t ppc_fn_count;
+
+#ifdef _WIN32
+/* Commit paresseux dans l'espace réservé 512 Mo de ppc_mem : les 4 plages Wii réelles (MEM1 24 Mo,
+ * cache verrouillé 64 Ko, registres HW 1 Mo, MEM2 64 Mo = ~89 Mo) sont engagées au démarrage ;
+ * tout accès hors de ces plages dans les 512 Mo est engagé à la volée par blocs de 64 Ko.
+ * Économise ~423 Mo de mémoire engagée (Private Commit) dès le lancement sans impacter les performances. */
+static LONG WINAPI ppc_mem_veh(EXCEPTION_POINTERS* ex) {
+    if (ex->ExceptionRecord->ExceptionCode != EXCEPTION_ACCESS_VIOLATION || ex->ExceptionRecord->NumberParameters < 2)
+        return EXCEPTION_CONTINUE_SEARCH;
+    uintptr_t a = (uintptr_t)ex->ExceptionRecord->ExceptionInformation[1];
+    uintptr_t base = (uintptr_t)ppc_mem;
+    if (!base || a < base || a >= base + PPC_MEM_SIZE) return EXCEPTION_CONTINUE_SEARCH;
+    uintptr_t off = (a - base) & ~(uintptr_t)0xFFFFu;
+    size_t sz = (off + 0x10000u <= PPC_MEM_SIZE) ? 0x10000u : (size_t)(PPC_MEM_SIZE - off);
+    if (VirtualAlloc(ppc_mem + off, sz, MEM_COMMIT, PAGE_READWRITE)) return EXCEPTION_CONTINUE_EXECUTION;
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+#endif
 
 int ppc_rt_init(void) {
     if (ppc_mem) return 0;
 #ifdef _WIN32
-    ppc_mem = (uint8_t*)VirtualAlloc(NULL, PPC_MEM_SIZE, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    ppc_mem = (uint8_t*)VirtualAlloc(NULL, PPC_MEM_SIZE, MEM_RESERVE, PAGE_NOACCESS);
+    if (!ppc_mem) return -1;
+    /* Plages Wii physiques réelles : MEM1 (24 Mo), Locked Cache (64 Ko @ 0x04000000), HW (1 Mo @ 0x0C000000), MEM2 (64 Mo @ 0x10000000). */
+    static const struct { uint32_t off, sz; } wii_ranges[4] = {
+        { 0x00000000u, 0x01800000u },
+        { 0x04000000u, 0x00010000u },
+        { 0x0C000000u, 0x00100000u },
+        { 0x10000000u, 0x04000000u },
+    };
+    for (int i = 0; i < 4; i++) {
+        if (!VirtualAlloc(ppc_mem + wii_ranges[i].off, wii_ranges[i].sz, MEM_COMMIT, PAGE_READWRITE)) return -1;
+    }
+    AddVectoredExceptionHandler(0, ppc_mem_veh);
 #else
     void* m = mmap(NULL, PPC_MEM_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     ppc_mem = (m == MAP_FAILED) ? NULL : (uint8_t*)m;
-#endif
     if (!ppc_mem) return -1;
-    ppc_table = (ppc_fn*)calloc(PPC_TEXT_WORDS, sizeof(ppc_fn));
+#endif
+    uint32_t max_idx = 0;
+    for (size_t i = 0; i < ppc_fn_count; i++) {
+        uint32_t idx = (ppc_fn_list[i].addr - PPC_TEXT_BASE) >> 2;
+        if (idx < PPC_TEXT_WORDS && idx + 1u > max_idx) max_idx = idx + 1u;
+    }
+    if (max_idx < 1024u) max_idx = 1024u;
+    ppc_table_len = max_idx;
+    ppc_table = (ppc_fn*)calloc(ppc_table_len, sizeof(ppc_fn));
     if (!ppc_table) return -1;
     for (size_t i = 0; i < ppc_fn_count; i++) {
         uint32_t idx = (ppc_fn_list[i].addr - PPC_TEXT_BASE) >> 2;
-        if (idx < PPC_TEXT_WORDS) ppc_table[idx] = ppc_fn_list[i].fn;
+        if (idx < ppc_table_len) ppc_table[idx] = ppc_fn_list[i].fn;
     }
     return 0;
 }
 
 ppc_fn ppc_lookup(uint32_t addr) {
     uint32_t idx = (addr - PPC_TEXT_BASE) >> 2;
-    return (addr & 3) == 0 && idx < PPC_TEXT_WORDS ? ppc_table[idx] : NULL;
+    return (addr & 3) == 0 && idx < ppc_table_len ? ppc_table[idx] : NULL;
 }
 
 void hle_log_flush(void);
@@ -59,7 +97,7 @@ static __attribute__((noinline, cold)) void ppc_call_missing(ppc_ctx* c, uint32_
 
 void ppc_call_addr(ppc_ctx* c, uint32_t addr) {
     uint32_t idx = (addr - PPC_TEXT_BASE) >> 2;
-    ppc_fn fn = __builtin_expect((addr & 3) == 0 && idx < PPC_TEXT_WORDS, 1) ? ppc_table[idx] : NULL;
+    ppc_fn fn = __builtin_expect((addr & 3) == 0 && idx < ppc_table_len, 1) ? ppc_table[idx] : NULL;
     if (__builtin_expect(fn != NULL, 1)) { fn(c); return; }
     ppc_call_missing(c, addr);
 }

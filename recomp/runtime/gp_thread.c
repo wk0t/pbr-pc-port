@@ -12,7 +12,7 @@
 #include "hle.h"
 #include "menu.h"
 
-#define RING_SZ (16u << 20)
+#define RING_SZ (4u << 20)
 #define RING_MASK (RING_SZ - 1)
 #define CTRL_N 256
 
