@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="236" viewBox="0 0 1280 236" role="img" aria-label="PBR PC Port v1.6.0 and v1.6.1 memory and shader reduction metrics">
+  <rect x="0.5" y="0.5" width="1279" height="235" rx="12" fill="#161b22" stroke="#262c36" stroke-width="1"/>
+  <text x="36" y="36" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, 'Liberation Mono', Menlo, monospace" font-size="11.5" font-weight="700" letter-spacing="1.2" fill="#f0f6fc">MEASURED FOOTPRINT REDUCTION // v1.6.0 - v1.6.1</text>
+  <rect x="780" y="24" width="14" height="8" rx="2" fill="#484f58" fill-opacity="0.45"/>
+  <text x="800" y="31" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10" fill="#8b949e">Before</text>
+  <rect x="862" y="24" width="14" height="8" rx="2" fill="#3b82f6"/>
+  <text x="882" y="31" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10" fill="#8b949e">After hardening</text>
+  <text x="1244" y="31" text-anchor="end" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10" fill="#6e7681">448.1 MB peak in 2v2 battle</text>
+  <line x1="36" y1="50" x2="1244" y2="50" stroke="#262c36" stroke-width="1"/>
+  
+    <text x="36" y="80" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#c9d1d9">Private Commit (1x internal)</text>
+    <text x="36" y="95" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10" fill="#6e7681">896.3 MB -&gt; 286.1 MB (v1.6.1)</text>
+    <!-- Before bar -->
+    <rect x="450" y="70" width="570" height="10" rx="3" fill="#484f58" fill-opacity="0.35"/>
+    <!-- After bar -->
+    <rect x="450" y="83" width="181.9" height="12" rx="3" fill="#3b82f6"/>
+    <text x="1038" y="81" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10.5" fill="#8b949e">286.1 MB</text>
+    <rect x="1156" y="71" width="88" height="24" rx="5" fill="#3b82f6" fill-opacity="0.12" stroke="#3b82f6" stroke-opacity="0.55" stroke-width="1"/>
+    <text x="1200" y="87" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, 'Liberation Mono', Menlo, monospace" font-size="11.5" font-weight="700" fill="#3b82f6">-68.1%</text>
+    <text x="36" y="118" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#c9d1d9">Private Commit (4x MSAA4/SSAO2/Bloom/FG2)</text>
+    <text x="36" y="133" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10" fill="#6e7681">1,228.8 MB -&gt; 650.9 MB (v1.6.1)</text>
+    <!-- Before bar -->
+    <rect x="450" y="108" width="570" height="10" rx="3" fill="#484f58" fill-opacity="0.35"/>
+    <!-- After bar -->
+    <rect x="450" y="121" width="301.9" height="12" rx="3" fill="#38bdf8"/>
+    <text x="1038" y="119" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10.5" fill="#8b949e">650.9 MB</text>
+    <rect x="1156" y="109" width="88" height="24" rx="5" fill="#38bdf8" fill-opacity="0.12" stroke="#38bdf8" stroke-opacity="0.55" stroke-width="1"/>
+    <text x="1200" y="125" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, 'Liberation Mono', Menlo, monospace" font-size="11.5" font-weight="700" fill="#38bdf8">-47.0%</text>
+    <text x="36" y="156" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#c9d1d9">Static .bss footprint</text>
+    <text x="36" y="171" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10" fill="#6e7681">32.09 MB -&gt; 14.13 MB (v1.6.1)</text>
+    <!-- Before bar -->
+    <rect x="450" y="146" width="570" height="10" rx="3" fill="#484f58" fill-opacity="0.35"/>
+    <!-- After bar -->
+    <rect x="450" y="159" width="251.0" height="12" rx="3" fill="#34d399"/>
+    <text x="1038" y="157" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10.5" fill="#8b949e">14.13 MB</text>
+    <rect x="1156" y="147" width="88" height="24" rx="5" fill="#34d399" fill-opacity="0.12" stroke="#34d399" stroke-opacity="0.55" stroke-width="1"/>
+    <text x="1200" y="163" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, 'Liberation Mono', Menlo, monospace" font-size="11.5" font-weight="700" fill="#34d399">-56.0%</text>
+    <text x="36" y="194" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#c9d1d9">TEV shaders (full battle)</text>
+    <text x="36" y="209" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10" fill="#6e7681">692 shaders -&gt; 82 shaders (v1.6.0)</text>
+    <!-- Before bar -->
+    <rect x="450" y="184" width="570" height="10" rx="3" fill="#484f58" fill-opacity="0.35"/>
+    <!-- After bar -->
+    <rect x="450" y="197" width="67.5" height="12" rx="3" fill="#f59e0b"/>
+    <text x="1038" y="195" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10.5" fill="#8b949e">82 shaders</text>
+    <rect x="1156" y="185" width="88" height="24" rx="5" fill="#f59e0b" fill-opacity="0.12" stroke="#f59e0b" stroke-opacity="0.55" stroke-width="1"/>
+    <text x="1200" y="201" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, 'Liberation Mono', Menlo, monospace" font-size="11.5" font-weight="700" fill="#f59e0b">-88.2%</text>
+</svg>

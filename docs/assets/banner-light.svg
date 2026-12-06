@@ -1,0 +1,125 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="320" viewBox="0 0 1280 320" role="img" aria-label="Pokémon Battle Revolution PC Port">
+  <defs>
+    <clipPath id="clip-pbr-light">
+      <rect x="0.5" y="0.5" width="1279" height="319" rx="14"/>
+    </clipPath>
+    <pattern id="grid-pbr-light" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#0d1117" stroke-opacity="0.04" stroke-width="1"/>
+    </pattern>
+    <radialGradient id="glow-pbr-light" cx="78%" cy="46%" r="44%">
+      <stop offset="0%" stop-color="#2563eb" stop-opacity="0.09"/>
+      <stop offset="65%" stop-color="#d97706" stop-opacity="0.04"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="accentbar-pbr-light" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#2563eb"/>
+      <stop offset="55%" stop-color="#d97706"/>
+      <stop offset="100%" stop-color="#d97706" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+
+  <g clip-path="url(#clip-pbr-light)">
+    <rect width="1280" height="320" fill="#ffffff"/>
+    <rect width="1280" height="320" fill="url(#grid-pbr-light)"/>
+    <rect width="1280" height="320" fill="url(#glow-pbr-light)"/>
+    <!-- Top accent line -->
+    <rect x="0" y="0" width="1280" height="3" fill="url(#accentbar-pbr-light)"/>
+    <!-- Left subtle vertical index rule -->
+    <line x1="28" y1="32" x2="28" y2="288" stroke="#d0d7de" stroke-width="1"/>
+    <rect x="26" y="42" width="4" height="24" rx="2" fill="#2563eb"/>
+
+    <!-- Subtle right technical divider -->
+    <line x1="726" y1="28" x2="726" y2="292" stroke="#d0d7de" stroke-width="1" stroke-dasharray="4 4"/>
+
+    <!-- Eyebrow row -->
+    <circle cx="64" cy="49" r="3.5" fill="#2563eb"/>
+    <text x="76" y="53" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, 'Liberation Mono', Menlo, monospace" font-size="11.5" font-weight="600" letter-spacing="1.4" fill="#2563eb">STATIC RECOMPILATION // WII -&gt; WINDOWS X64</text>
+    <text x="698" y="53" text-anchor="end" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, 'Liberation Mono', Menlo, monospace" font-size="11" letter-spacing="0.8" fill="#6e7781">RPBP01 · v1.6.1</text>
+    
+
+    <!-- Title & Subtitle -->
+        <text x="58" y="118" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="40" font-weight="700" letter-spacing="-0.8" fill="#1f2328">Pokémon Battle</text>
+    <text x="58" y="162" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="40" font-weight="700" letter-spacing="-0.8" fill="#1f2328">Revolution PC Port</text>
+        <text x="58" y="196" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="16" font-weight="400" fill="#57606a">Native PC port built by translating your own disc's PowerPC code</text>
+    <text x="58" y="220" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="16" font-weight="400" fill="#57606a">to C and linking against a custom OpenGL 3.3 / Win32 runtime.</text>
+
+    <!-- Metadata pills -->
+    <rect x="58" y="250" width="67" height="26" rx="5" fill="#2563eb" fill-opacity="0.09" stroke="#2563eb" stroke-opacity="0.55" stroke-width="1"/>
+  <text x="91.5" y="267" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, 'Liberation Mono', Menlo, monospace" font-size="11.5" font-weight="600" letter-spacing="0.4" fill="#2563eb">v1.6.1</text>
+  <rect x="135" y="250" width="124" height="26" rx="5" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1"/>
+  <text x="197.0" y="267" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, 'Liberation Mono', Menlo, monospace" font-size="11.5" font-weight="500" letter-spacing="0.3" fill="#24292f">C / OPENGL 3.3</text>
+  <rect x="269" y="250" width="132" height="26" rx="5" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1"/>
+  <text x="335.0" y="267" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, 'Liberation Mono', Menlo, monospace" font-size="11.5" font-weight="500" letter-spacing="0.3" fill="#24292f">UP TO 8x + MSAA</text>
+  <rect x="411" y="250" width="81" height="26" rx="5" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1"/>
+  <text x="451.5" y="267" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, 'Liberation Mono', Menlo, monospace" font-size="11.5" font-weight="500" letter-spacing="0.3" fill="#24292f">BYO DISC</text>
+
+    <!-- Custom vector artwork (x: 748..1244, y: 24..296) -->
+    
+    <g>
+      <!-- Outer telemetry card -->
+      <rect x="754" y="34" width="484" height="252" rx="10" fill="#f6f8fa" stroke="#afb8c1" stroke-width="1"/>
+      <rect x="754" y="34" width="484" height="30" rx="10" fill="#eef2f6"/>
+      <rect x="754" y="54" width="484" height="10" fill="#eef2f6"/>
+      <line x1="754" y1="64" x2="1238" y2="64" stroke="#d0d7de" stroke-width="1"/>
+      <circle cx="772" cy="49" r="3.5" fill="#dc2626"/>
+      <circle cx="785" cy="49" r="3.5" fill="#d97706"/>
+      <circle cx="798" cy="49" r="3.5" fill="#2563eb"/>
+      <text x="816" y="53" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10.5" fill="#57606a">static-recomp pipeline // RPBP01 rev.0</text>
+      <text x="1222" y="53" text-anchor="end" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10" font-weight="600" fill="#d97706">NO EMULATOR</text>
+
+      <!-- Pipeline stage boxes -->
+      <rect x="774" y="84" width="124" height="62" rx="6" fill="#ffffff" stroke="#afb8c1" stroke-width="1"/>
+      <text x="786" y="103" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9.5" fill="#6e7781">STAGE 01</text>
+      <text x="786" y="121" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, 'Liberation Mono', Menlo, monospace" font-size="12" font-weight="700" fill="#1f2328">main.dol</text>
+      <text x="786" y="136" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9.5" fill="#57606a">PowerPC Gekko</text>
+
+      <path d="M 902 115 L 928 115 M 923 110 L 928 115 L 923 120" fill="none" stroke="#2563eb" stroke-width="1.6"/>
+
+      <rect x="934" y="84" width="124" height="62" rx="6" fill="#ffffff" stroke="#2563eb" stroke-width="1.2"/>
+      <text x="946" y="103" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9.5" fill="#2563eb">STAGE 02</text>
+      <text x="946" y="121" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, 'Liberation Mono', Menlo, monospace" font-size="12" font-weight="700" fill="#1f2328">PPC -&gt; C</text>
+      <text x="946" y="136" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9.5" fill="#57606a">GCC 13+ / AVX2</text>
+
+      <path d="M 1062 115 L 1088 115 M 1083 110 L 1088 115 L 1083 120" fill="none" stroke="#d97706" stroke-width="1.6"/>
+
+      <rect x="1094" y="84" width="124" height="62" rx="6" fill="#ffffff" stroke="#d97706" stroke-width="1.2"/>
+      <text x="1106" y="103" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9.5" fill="#d97706">STAGE 03</text>
+      <text x="1106" y="121" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, 'Liberation Mono', Menlo, monospace" font-size="12" font-weight="700" fill="#1f2328">Native x64</text>
+      <text x="1106" y="136" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9.5" fill="#57606a">OpenGL 3.3 / GLSL</text>
+
+      <!-- Geometric Colosseum ring + 3 KPI stats -->
+      <g transform="translate(838, 208)">
+        <ellipse cx="0" cy="0" rx="50" ry="26" fill="none" stroke="#2563eb" stroke-width="1.5" stroke-opacity="0.7"/>
+        <ellipse cx="0" cy="0" rx="33" ry="17" fill="#2563eb" fill-opacity="0.09" stroke="#d97706" stroke-width="1.2"/>
+        <line x1="-50" y1="0" x2="50" y2="0" stroke="#afb8c1" stroke-width="1"/>
+        <circle cx="0" cy="0" r="7" fill="#f6f8fa" stroke="#dc2626" stroke-width="2"/>
+        <circle cx="0" cy="0" r="2.2" fill="#d97706"/>
+        <text x="0" y="45" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, 'Liberation Mono', Menlo, monospace" font-size="8.2" letter-spacing="0.6" fill="#6e7781">1x-8x · OPTICAL FLOW</text>
+      </g>
+
+      <!-- KPI chips -->
+      <rect x="920" y="170" width="92" height="92" rx="6" fill="#ffffff" stroke="#d0d7de" stroke-width="1"/>
+      <text x="966" y="198" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, 'Liberation Mono', Menlo, monospace" font-size="20" font-weight="700" fill="#2563eb">-68%</text>
+      <text x="966" y="218" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9.5" fill="#24292f">RAM 1x</text>
+      <text x="966" y="236" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, 'Liberation Mono', Menlo, monospace" font-size="8.5" fill="#6e7781">896-&gt;286 MB</text>
+      <rect x="936" y="247" width="60" height="4" rx="2" fill="#eaeef2"/>
+      <rect x="936" y="247" width="19" height="4" rx="2" fill="#2563eb"/>
+
+      <rect x="1023" y="170" width="92" height="92" rx="6" fill="#ffffff" stroke="#d0d7de" stroke-width="1"/>
+      <text x="1069" y="198" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, 'Liberation Mono', Menlo, monospace" font-size="20" font-weight="700" fill="#d97706">-88%</text>
+      <text x="1069" y="218" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9.5" fill="#24292f">SHADERS</text>
+      <text x="1069" y="236" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, 'Liberation Mono', Menlo, monospace" font-size="8.5" fill="#6e7781">692 -&gt; 82</text>
+      <rect x="1039" y="247" width="60" height="4" rx="2" fill="#eaeef2"/>
+      <rect x="1039" y="247" width="8" height="4" rx="2" fill="#d97706"/>
+
+      <rect x="1126" y="170" width="92" height="92" rx="6" fill="#ffffff" stroke="#d0d7de" stroke-width="1"/>
+      <text x="1172" y="198" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, 'Liberation Mono', Menlo, monospace" font-size="20" font-weight="700" fill="#dc2626">6 / 6</text>
+      <text x="1172" y="218" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9.5" fill="#24292f">RECOMP</text>
+      <text x="1172" y="236" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'Cascadia Code', Consolas, 'Liberation Mono', Menlo, monospace" font-size="8.5" fill="#6e7781">LAUNCHER</text>
+      <rect x="1142" y="247" width="60" height="4" rx="2" fill="#dc2626"/>
+    </g>
+  </g>
+
+  <!-- Crisp outer border -->
+  <rect x="0.5" y="0.5" width="1279" height="319" rx="14" fill="none" stroke="#d0d7de" stroke-width="1"/>
+</svg>
